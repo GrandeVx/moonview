@@ -1,6 +1,6 @@
 // The studio. State lives in the Player (picture) and on disk (scenes); this file only connects them to lines and keys.
 import { h, fill, stored, drag, clock, span, bytes } from './dom.ts'
-import { api, listen, type Op, type SceneInfo, type Output, type Job } from './api.ts'
+import { api, listen, type Op, type SceneInfo, type Output, type Job, type MediaInfo } from './api.ts'
 import { browserHost, loadFonts, Screen } from './host.ts'
 import { Player, type Fault } from './player.ts'
 import { Editor } from './editor.ts'
@@ -24,8 +24,8 @@ async function boot() {
   catch { return plain('WebGPU found no graphics adapter.', 'Hardware acceleration may be off in the browser settings.') }
 
   // ---- state ----
-  let scenes: SceneInfo[] = [], outputs: Output[] = [], jobs: Job[] = [], name = '', saved = '', disk: string | null = null, dirty = false, fault: Fault | null = null, faultAt: number | null = null, compiling = 0, linked = true
-  const split = stored('split', 0.46), drawerOn = stored('drawer', false), paramsOn = stored('params', true), kind = stored<'films' | 'stills'>('files', 'films'), loopOn = stored('loop', true), muted = stored('mute', false)
+  let scenes: SceneInfo[] = [], outputs: Output[] = [], jobs: Job[] = [], media: MediaInfo[] = [], looking: string[] = [], name = '', saved = '', disk: string | null = null, dirty = false, fault: Fault | null = null, faultAt: number | null = null, compiling = 0, linked = true
+  const split = stored('split', 0.46), drawerOn = stored('drawer', false), paramsOn = stored('params', true), kind = stored<'films' | 'stills' | 'media'>('files', 'films'), loopOn = stored('loop', true), muted = stored('mute', false)
   let view: 'split' | 'picture' | 'editor' = 'split'
 
   // ---- lines ----
@@ -151,15 +151,36 @@ async function boot() {
   const newFilm = () => palette(scenes.filter(s => !s.film).map(s => ({ label: s.name, note: s.about, run: () => ask('new film', '', async v => { const n = v.trim().replace(/\.js$/, '').replace(/\s+/g, '-'); await api.film(n, [s.name]); void open(n) }) })), '', 'which scene opens the film?')
   const rename = (old = name) => ask('rename to', old, async v => { const n = v.trim().replace(/\.js$/, '').replace(/\s+/g, '-'); if (n === old) return; if (old === name && dirty) await run(); await api.rename(old, n); if (old !== name) return; name = n; player.name = n; history.replaceState(null, '', `#${encodeURIComponent(n)}`); drawDrawer(); chrome() })
 
+  // ---- pictures, videos, scans ----
+  /** a file from media/ becomes a constant of the scene, right under its imports */
+  function bring(file: string) {
+    if (!name || editor.text.includes(`'${file}'`)) return
+    let t = editor.text, id = file.replace(/\.\w+$/, '').replace(/[^\w]+(\w)?/g, (_, c) => (c ?? '').toUpperCase()).replace(/^(?=\d)/, 'm') || 'picture'; while (new RegExp(`\\b${id}\\b`).test(t)) id += '2'
+    t = t.replace(/import\s*\{([^}]*)\}\s*from\s*(['"])moonview\2/, (all, l) => (/\bmedia\b/.test(l) ? all : all.replace(l, `${l.trimEnd().replace(/,$/, '')}, media${/\s$/.test(l) ? ' ' : ''}`)))
+    const at = [...t.matchAll(/^import .*$/gm)].at(-1), i = at ? at.index + at[0].length : 0; t = `${t.slice(0, i)}\n\nconst ${id} = await media('${file}')${t.slice(i)}`
+    showProjects(false); if (view === 'picture') setView('split'); editor.patch(t); dirty = true; chrome()
+  }
+  const fromPicture = (file: string) => create({ source: TEMPLATES.picture.source.replaceAll('PICTURE', file) }, 'new project')
+  const veil = h('div.drop', { hidden: true }, h('span', null, 'drop to add to media')); document.body.append(veil)
+  const carries = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+  addEventListener('dragover', e => { if (carries(e)) { e.preventDefault(); veil.hidden = false } })
+  addEventListener('dragleave', e => { if (!e.relatedTarget) veil.hidden = true })
+  addEventListener('drop', async e => {
+    veil.hidden = true; if (!carries(e)) return; e.preventDefault(); const files = [...e.dataTransfer!.files]; if (!files.length) return
+    const inside = !projects.on && !!name; kind.set('media'); drawerOn.set(true); drawDrawer(); let last = ''
+    for (const f of files) { try { last = (await api.addMedia(f)).file; if (inside) bring(last) } catch (x: any) { void report({ message: x.message }) } }
+    if (!inside && last && !/\.(stl|ply|obj|glb)$/i.test(last)) fromPicture(last)
+  })
+
   // ---- drawer ----
   const showFile = (o: { file: string; size?: number }) => { player.pause(); if (view === 'editor') setView('split'); viewer.open(outputs.find(x => x.file === o.file) ?? o); drawDrawer() }
   function toggleDrawer() { drawerOn.set(!drawerOn.get()); drawDrawer(); chrome() }
   function drawDrawer() {
     drawer.hidden = !drawerOn.get() || view === 'picture'; app.style.setProperty('--nav', drawer.hidden ? '0px' : '264px'); if (drawer.hidden) return
-    const live = jobs.filter(j => j.state === 'running' || j.state === 'queued' || j.state === 'failed'), top = drawer.scrollTop, films = kind.get() === 'films', files = outputs.filter(o => /\.png$/.test(o.file) !== films)
+    const live = jobs.filter(j => j.state === 'running' || j.state === 'queued' || j.state === 'failed'), top = drawer.scrollTop, films = kind.get() === 'films', mine = kind.get() === 'media', files = mine ? [] : outputs.filter(o => /\.png$/.test(o.file) !== films)
     fill(drawer, h('div.line.head', null, h('span', null, 'projects'), h('span.gap'), btn('new', () => create({ source: TEMPLATES.points.source }, 'new project'))),
       scenes.map(s => h('div.entry' + (s.name === name ? '.on' : ''), { onclick: () => void open(s.name), title: s.title ?? '' }, h('span.name', null, s.name), h('span.dimmer', null, s.duration ? span(s.duration) : ''))), !scenes.length && h('div.entry.none', null, 'none yet'),
-      h('div.line.head', null, ...(['films', 'stills'] as const).map(k => h('button' + (kind.get() === k ? '.sel' : ''), { onclick: () => { kind.set(k); drawDrawer() } }, k))), live.map(jobLine), files.map(o => h('div.entry' + (viewer.on && viewer.file === o.file ? '.on' : ''), { onclick: () => showFile(o), title: o.file }, h('span.name', null, o.file), h('span.dimmer', null, bytes(o.size)))), !files.length && !live.length && h('div.entry.none', null, 'none yet'))
+      h('div.line.head', null, ...(['films', 'stills', 'media'] as const).map(k => h('button' + (kind.get() === k ? '.sel' : ''), { onclick: () => { kind.set(k); drawDrawer() } }, k))), live.map(jobLine), files.map(o => h('div.entry' + (viewer.on && viewer.file === o.file ? '.on' : ''), { onclick: () => showFile(o), title: o.file }, h('span.name', null, o.file), h('span.dimmer', null, bytes(o.size)))), mine ? media.map(m => h('div.entry', { onclick: () => bring(m.file), title: `${m.file}   ${bytes(m.size)}\nadd to the scene: await media('${m.file}')` }, h('span.name', null, m.file), h('span.dimmer', null, looking.includes(m.file) ? 'looking' : m.kind === 'scan' ? '3D' : m.faces ? `${m.faces} face${m.faces > 1 ? 's' : ''}` : m.kind === 'video' ? 'video' : ''))) : null, mine && !media.length && h('div.entry.none', null, 'drop pictures, videos or 3D scans here'), !mine && !files.length && !live.length && h('div.entry.none', null, 'none yet'))
     drawer.scrollTop = top
   }
 
@@ -171,7 +192,7 @@ async function boot() {
   const commands = (): Command[] => [
     { label: projects.on ? 'back to the project' : 'all projects', key: 'g', run: () => showProjects(!projects.on) },
     ...scenes.filter(s => s.name !== name).map(s => ({ label: `open ${s.name}`, note: s.title, run: () => void open(s.name) })),
-    ...Object.entries(TEMPLATES).map(([k, t]) => ({ label: `new project from ${k}`, note: t.note, run: () => create({ source: t.source }, 'new project') })),
+    ...Object.entries(TEMPLATES).filter(([k]) => k !== 'picture' || media.some(m => m.kind !== 'scan')).map(([k, t]) => ({ label: `new project from ${k}`, note: t.note, run: k === 'picture' ? () => palette(media.filter(m => m.kind !== 'scan').map(m => ({ label: m.file, note: m.kind, run: () => fromPicture(m.file) })), '', 'which picture?') : () => create({ source: t.source }, 'new project') })),
     { label: 'new film from scenes', note: 'shots, transitions, one timeline', run: newFilm },
     ...(montage.on ? [{ label: 'add shot', key: 'a', run: () => montage.add() }, { label: 'split shot here', key: 'c', run: () => montage.split() }, { label: 'remove shot', key: 'delete', run: () => montage.remove() }] : []),
     ...(name ? [{ label: 'duplicate project', run: () => create({ from: name }, 'duplicate as', `${name}-2`) }, { label: 'rename project', run: () => rename() }, { label: 'move project to trash', run: () => void trash(name).then(() => showProjects(true)) }, { label: 'save and run', key: 'cmd enter', run: () => void run() }, { label: 'render', key: 'r', run: () => sheet.open() }] : []),
@@ -213,6 +234,7 @@ async function boot() {
       if (go) void open(go, at?.name === go ? at.t : 0).then(() => { if (at?.name === go && at.format) void player.setFormat(at.format).then(chrome) }); else showProjects(true)
     },
     outputs(o) { outputs = o; projects.set({ films: o }); drawDrawer() },
+    media(m) { media = m.list; looking = m.looking; if (kind.get() === 'media') drawDrawer(); if (name && m.changed.some(f => editor.text.includes(f))) { clearTimeout(relink); relink = setTimeout(() => void compile(), 250) } },
     posters(p) { projects.set({ posters: p }) },
     jobs(j) { jobs = j; sheet.set(j); progress(); drawDrawer() },
     async show(s) {

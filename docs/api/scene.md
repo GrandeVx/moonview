@@ -24,5 +24,5 @@ Eases: linear hold smooth smoother in out inOut in/out/inOut+Cubic|Quint|Expo in
 **Params** are the bridge maths ↔ code: `P.k` in every WGSL body, `f.P.k` in JS. Later params may use earlier ones. Max 64, up to 4 components.
 **World**: right-handed, y up. At the default camera the short side of the frame is exactly -1..1 at the origin.
 **Camera cuts**: `camera: shots([0, {yaw:0}], [2.5, {dist:1.2, pitch:1}])`. Explicit `eye:[x,y,z]` overrides orbit.
-**Layers**: `points field group particles fluid grid reactionDiffusion waves heat physarum diffuse`. Common options: `name opacity when:[a,b] fade blend:'add'|'over'|'screen'|'mul'|'max' post:[…]`. `group([layers], {post, opacity, when})` nests.
+**Layers**: `points field group picture pictures particles fluid grid reactionDiffusion waves heat physarum diffuse`. Common options: `name opacity when:[a,b] fade (seconds, or [in,out]) blend:'add'|'over'|'screen'|'mul'|'max' post:[…]`. `group([layers], {post, opacity, when})` nests.
 **Film**: join scenes with `sequence` (see `moon docs sequence`).

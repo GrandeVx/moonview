@@ -2,6 +2,8 @@
 import type { Ctx } from '../engine.ts'
 import type { Frame, PostDef, PostRT, RGB } from '../types.ts'
 import { ev, hash, smooth, type Sig } from '../signal.ts'
+import { MoonError } from '../gpu.ts'
+import { FILTERS } from '../picture.ts'
 import { mk, pass, type Fx } from './kit.ts'
 
 /** Halftone print. `cell` design px (default 9), `angle` radians (default 0.4), kind 'dot' | 'line' | 'cross', `invert` 1 = black ink dots on paper, `color` ink of the light parts, `bg`, `soft` 0..1 edge. */
@@ -69,6 +71,37 @@ export const grade = (o: Fx & { contrast?: Sig; lift?: Sig<number | RGB>; gamma?
 /** Map luminance to a gradient `dark` → (`mid`) → `light`. Default ink [.06,.06,.08] on paper [.96,.94,.9]; swap them for paper on ink. */
 export const duotone = (o: Fx & { dark?: Sig<RGB>; mid?: Sig<RGB>; light?: Sig<RGB> } = {}) => pass('duotone', 'display', o, { 'dark:3': o.dark ?? [0.06, 0.06, 0.08], 'light:3': o.light ?? [0.96, 0.94, 0.9], 'mid:3': o.mid ?? [0, 0, 0] }, `
   let l=clamp(_lum(src0.rgb),0.,1.); c=vec4f(${o.mid ? 'mix(mix(o_dark,o_mid,sat(l*2.)),o_light,sat(l*2.-1.))' : 'mix(o_dark,o_light,l)'},src0.a);`)
+/** ramps for `palette`: [place 0..1, r, g, b] from the darkest tone to the brightest */
+export const PALETTES: Record<string, number[][]> = {
+  blueprint: [[0, 0.01, 0.02, 0.07], [0.38, 0.02, 0.1, 0.62], [0.62, 0.12, 0.32, 1], [0.84, 0.72, 0.85, 1], [1, 1, 1, 1]],
+  thermal: [[0, 0.01, 0, 0.05], [0.2, 0.16, 0.02, 0.42], [0.42, 0.72, 0.05, 0.38], [0.62, 0.98, 0.35, 0.08], [0.82, 1, 0.8, 0.2], [1, 1, 1, 0.92]],
+  spectral: [[0, 0, 0, 0], [0.14, 0.2, 0, 0.5], [0.3, 0, 0.25, 1], [0.46, 0, 0.85, 0.75], [0.6, 0.3, 1, 0.1], [0.74, 1, 0.85, 0], [0.88, 1, 0.25, 0.05], [1, 1, 0.92, 0.9]],
+  marble: [[0, 0.02, 0.022, 0.03], [0.35, 0.24, 0.24, 0.26], [0.7, 0.68, 0.66, 0.64], [1, 1, 0.985, 0.95]],
+  silver: [[0, 0, 0, 0], [0.25, 0.1, 0.11, 0.12], [0.5, 0.42, 0.43, 0.44], [0.75, 0.8, 0.8, 0.8], [1, 1, 1, 1]],
+  xray: [[0, 0.93, 0.97, 1], [0.4, 0.45, 0.66, 0.8], [0.75, 0.05, 0.16, 0.26], [1, 0, 0.02, 0.05]],
+  sepia: [[0, 0.05, 0.03, 0.02], [0.5, 0.5, 0.36, 0.24], [1, 1, 0.94, 0.82]],
+  gold: [[0, 0.01, 0.01, 0.01], [0.45, 0.36, 0.2, 0.06], [0.75, 0.92, 0.66, 0.28], [1, 1, 0.97, 0.86]],
+  acid: [[0, 0, 0.01, 0], [0.4, 0.02, 0.3, 0.1], [0.7, 0.5, 1, 0.1], [1, 0.98, 1, 0.85]],
+  blood: [[0, 0.01, 0, 0], [0.5, 0.55, 0, 0.02], [0.8, 1, 0.25, 0.15], [1, 1, 0.93, 0.88]],
+}
+/**
+ * Tones become colours along a ramp. `ramp`: a name (blueprint thermal spectral marble silver xray sepia gold acid blood) or your own stops `[[0,[r,g,b]], [.5,[…]], [1,[…]]]` (2 to 8, colours 0..1).
+ * `shift` slides the ramp (wraps when `cycle` > 1 repeats it), `bands` cuts it in flat steps (0 = smooth), `keep` 0..1 how much of the original colour stays. `mix` brings it in.
+ */
+export const palette = (o: Fx & { ramp?: string | [number, number[]][]; shift?: Sig; cycle?: Sig; bands?: Sig; keep?: Sig } = {}) => {
+  const r = o.ramp ?? 'blueprint', st = typeof r === 'string' ? PALETTES[r] : r.map(([t, c]) => [t, ...c]); if (!st) throw new MoonError(`palette "${r}": ${Object.keys(PALETTES).join(', ')} or your own stops`)
+  if (st.length < 2 || st.length > 8) throw new MoonError('palette: 2 to 8 stops'); const l = (v: number) => v.toFixed(5)
+  return pass('palette', 'display', o, { shift: o.shift ?? 0, cycle: o.cycle ?? 1, bands: o.bands ?? 0, keep: o.keep ?? 0 }, /* wgsl */ `
+  let l0=clamp(_lum(src0.rgb),0.,1.); var l=l0*o_cycle+o_shift; if(o_cycle>1.||o_shift!=0.){ l=1.-abs(fract(l*.5)*2.-1.); } if(o_bands>1.){ l=min(floor(l*o_bands),o_bands-1.)/(o_bands-1.); }
+  let q=array<vec4f,${st.length}>(${st.map(s => `vec4f(${l(s[1])},${l(s[2])},${l(s[3])},${l(s[0])})`).join(',')}); var g=q[0].rgb;
+  for(var i=1;i<${st.length};i++){ g=mix(g,q[i].rgb,sat((l-q[i-1].w)/max(q[i].w-q[i-1].w,1e-4))); }
+  c=vec4f(mix(g,src0.rgb,o_keep),src0.a);`)
+}
+/** Black and white film. `filter` = coloured glass before the lens: 'none' 'red' (skin turns pale and smooth) 'orange' 'green' 'blue' or weights [r,g,b]; `contrast` (default 1.1), `tone` colour of the paper white. */
+export const mono = (o: Fx & { filter?: keyof typeof FILTERS | RGB; contrast?: Sig; tone?: Sig<RGB> } = {}) => {
+  const w = o.filter === undefined ? FILTERS.none : typeof o.filter === 'string' ? FILTERS[o.filter] : o.filter; if (!w) throw new MoonError(`mono: filter ${Object.keys(FILTERS).join(', ')} or [r, g, b]`)
+  return pass('mono', 'display', o, { 'w:3': w, contrast: o.contrast ?? 1.1, 'tone:3': o.tone ?? [1, 1, 1] }, 'let l=clamp(dot(src0.rgb,o_w),0.,1.); c=vec4f(clamp(mix(vec3f(l),vec3f(l*l*(3.-2.*l)),o_contrast-1.),vec3f(0.),vec3f(1.))*o_tone,src0.a);')
+}
 /** Digital glitch in bursts: slices slide, a few blocks repeat, colours split. `amount` 0..1 (default 0.5; drive it with `f => f.hit('snare')`), `rate` changes per second (default 12), `split` colour offset design px (default 5), `burst` 0..1 share of time it is active (default 1). */
 export const glitch = (o: Fx & { amount?: Sig; rate?: Sig; split?: Sig; burst?: Sig } = {}) => pass('glitch', 'display', o, { amount: o.amount ?? 0.5, rate: o.rate ?? 12, split: o.split ?? 5, burst: o.burst ?? 1 }, /* wgsl */ `
   let k=u32(floor(G.time.x*o_rate)+.5); if(h1(k*31u+u32(G.misc.y))<o_burst&&o_amount>0.){ let y=xy.y/px; let x=xy.x/px; var dx=0.; var hot=0.;

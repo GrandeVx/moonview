@@ -32,6 +32,21 @@ export default scene({
   ],
 })
 ` },
+  picture: { note: 'a photograph turns into light', source: `import { scene, media, picture, forms, points, warp, key } from 'moonview'
+
+const photo = await media('PICTURE')
+
+export default scene({
+  title: 'untitled',
+  duration: 8, fps: 30, format: '9:16',
+  params: { loose: key([2, 0], [5, 1, 'inOut'], [7.5, 0, 'inOut']) },
+  camera: { yaw: f => f.P.loose * .5 },
+  layers: [
+    picture(photo, { bw: 1, contrast: 1.2, when: [0, 2.2], fade: [0, .4] }),
+    points(warp(forms.photo(photo, { bw: 1, relief: .6 }), \`pos += P.loose*.12*curl(pos*2.5 + T*.1);\`), { n: 4e6, gain: 1, when: [1.8, 8], fade: [.4, 0] }),
+  ],
+})
+` },
   sound: { note: 'a score that moves the picture', source: `import { scene, form, points } from 'moonview'
 
 const ring = form(\`

@@ -4,6 +4,7 @@ import type { Frame, PostDef, PostRT, RGB } from '../types.ts'
 import { src as wrap } from '../gpu.ts'
 import { ev, type Sig } from '../signal.ts'
 import { at, EDGE, INPUTS, mk, pass, Targets, type Center, type Edge, type Fx } from './kit.ts'
+import { MoonError } from '../gpu.ts'
 
 // anti-aliased image warp: `fn _map(xy)->vec2f` gives the source position. One sharp cubic tap where the image is not
 // minified, a 4×4 supersample where it is.
@@ -177,4 +178,33 @@ export function reflect(o: ReflectOpts = {}): PostDef {
       fin.draw(0, dst, { y, amount, fade: ev(o.fade ?? 1, f), keep }, src, a)
     }, dispose() { for (const p of [flip, smear, fin]) p.dispose(); tg.dispose() } }
   } }
+}
+
+export interface Inset {
+  /** what is looked at: stage [x, y] or world [x, y, z] */ from: Center
+  /** where the window goes (its centre). Default: stays on `from` */ to?: Center
+  /** window, design px. Default [220, 220] */ size?: Sig<[number, number]>
+  /** magnification (default 2) */ zoom?: Sig
+  /** 1 = negative */ invert?: Sig
+  /** design px the colours come apart (default 0) */ fringe?: Sig
+  /** opacity 0..1; animate it to open and close */ on?: Sig
+  /** hairline around it, opacity (default 0.8) */ line?: Sig
+}
+/** Windows cut out of the picture: magnified, negative, with split colours, moved elsewhere. At most 12. */
+export function insets(list: Inset[], o: Fx = {}): PostDef {
+  if (!list.length || list.length > 12) throw new MoonError('insets: 1 to 12 windows')
+  const opts: Record<string, (f: Frame) => any> = {}; list.forEach((w, i) => { opts[`a${i}:4`] = f => [...at(w.from, f).slice(0, 2), ...at(w.to ?? w.from, f).slice(0, 2)]; opts[`b${i}:4`] = f => { const s = ev(w.size ?? [220, 220], f); return [s[0] / 2 * f.px, s[1] / 2 * f.px, ev(w.zoom ?? 2, f), at(w.from, f)[2] * ev(w.on ?? 1, f)] }; opts[`d${i}:3`] = f => [ev(w.invert ?? 0, f), ev(w.fringe ?? 0, f) * f.px, ev(w.line ?? 0.8, f)] })
+  return pass('insets', 'display', o, opts, list.map((_, i) => /* wgsl */ `
+  { let e=o_b${i}.xy-abs(xy-o_a${i}.zw); if(o_b${i}.w>.001&&min(e.x,e.y)>-1.){ let q=(xy-o_a${i}.zw)/max(o_b${i}.z,.05)+o_a${i}.xy; let s=vec2f(o_d${i}.y/max(o_b${i}.z,.05),0.);
+    var w=_cubic(_src,q).rgb; if(o_d${i}.y>.01){ w=vec3f(_edge(_src,q-s,2.).r,w.g,_edge(_src,q+s,2.).b); } w=mix(w,1.-w,o_d${i}.x); let ln=1.-smoothstep(.5,1.5,abs(min(e.x,e.y)-.5*px)/max(px,1.)); w=mix(w,mix(vec3f(1.),vec3f(0.),0.),ln*o_d${i}.z);
+    c=vec4f(mix(c.rgb,w,sat(min(e.x,e.y)+1.)*o_b${i}.w),c.a); } }`).join(''))
+}
+/**
+ * Pixel stretch: past a line, the pixels lying on it are pulled out to the edge. `at` = where the line is (stage units), `dir` 'right' 'left' 'up' 'down',
+ * `length` how far it pulls before the picture comes back (stage units, default all the way), `wave` bends the line.
+ */
+export const stretch = (o: Fx & { at?: Sig; dir?: 'right' | 'left' | 'up' | 'down'; length?: Sig; wave?: Sig } = {}) => {
+  const d = o.dir ?? 'right', v = d === 'up' || d === 'down', s = d === 'right' || d === 'up' ? 1 : -1
+  return pass('stretch', 'display', o, { at: o.at ?? 0, length: o.length ?? 99, wave: o.wave ?? 0 }, /* wgsl */ `
+  let u=stageUV(xy); let a=${v ? 'u.y' : 'u.x'}*${s}.; let b=${v ? 'u.x' : 'u.y'}; let l=o_at*${s}.+o_wave*noise(vec3f(b*2.5,T*.4,1.)); let over=a-l; if(over>0.){ var q=u; let back=max(0.,over-o_length); ${v ? 'q.y' : 'q.x'}=(l+back)*${s}.; c=_at(_src,_uv2xy(q)); }`)
 }

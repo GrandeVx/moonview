@@ -16,7 +16,8 @@ const HELP = `moon — mathematics in, moving light out
 
 scenes
   moon list                              what is in the instance
-  moon new    <name> [--template x]      points · field · sound · any scene of the gallery (moon templates)
+  moon new    <name> [--template x]      points · field · sound · picture · any scene of the gallery (moon templates)
+                     [--picture x.jpg]   starts from a photograph, copied into media/
   moon cp <a> <b> · moon mv <a> <b>      duplicate · rename
   moon rm     <scene or film…>           to the Trash
   moon edit   <scene> · moon cat <scene> · moon path [scene]     your editor · print it · where it is
@@ -35,6 +36,13 @@ look
   moon strip  <scene> -t 2 [-n 6]        consecutive frames, to judge motion
   moon check  <scene>                    compile, sample frames, report problems
   moon listen <scene|audio file> [-t 2.5] [-o a.wav]   levels, tempo, events, XY figure at t
+
+pictures, videos, 3D scans (moon docs media)
+  moon media                             what is in media/, and what is known about it
+  moon media  add <file…> · rm <name…>   copy files in · to the Trash
+  moon look   <name or file…>            finds faces and eyes, depth, the subject, corners; in a video faces and points that
+                                         move. All on this computer. Draws what it found: look at that picture
+              --eyes x,y,x,y  --mark hand=x,y   by hand, as fractions of the picture · --no-depth --no-cut --spots 60
 
 films
   moon render <scene…> [-f 9:16,16:9] [--from --to] [--ext mp4|mov|gif] [--crf 17] [--mbps 32]
@@ -55,15 +63,15 @@ program
 `
 const str = (short?: string) => ({ type: 'string' as const, ...(short ? { short } : {}) }), bool = (short?: string) => ({ type: 'boolean' as const, ...(short ? { short } : {}) })
 const parse = () => parseArgs({ allowPositionals: true, allowNegative: true, options: {
-  t: str('t'), n: str('n'), out: str('o'), from: str(), to: str(), format: str('f'), scale: str('s'), quality: str('q'), fps: str(), crf: str(), mbps: str(), cols: str(), port: str('p'), ext: str(), template: str(), shots: str(), trans: str(), dur: str(), at: str(), home: str(), solo: str(), audio: str(), duration: str(), set: { type: 'string', multiple: true },
-  detach: bool('d'), open: bool(), play: bool(), pause: bool(), reveal: bool(), force: bool(), json: bool(), help: bool('h'), version: bool(),
+  t: str('t'), n: str('n'), out: str('o'), from: str(), to: str(), format: str('f'), scale: str('s'), quality: str('q'), fps: str(), crf: str(), mbps: str(), cols: str(), port: str('p'), ext: str(), template: str(), picture: str(), shots: str(), trans: str(), dur: str(), at: str(), home: str(), solo: str(), audio: str(), duration: str(), set: { type: 'string', multiple: true },
+  detach: bool('d'), open: bool(), play: bool(), pause: bool(), reveal: bool(), eyes: str(), mark: { type: 'string', multiple: true }, spots: str(), size: str(), depth: bool(), cut: bool(), force: bool(), json: bool(), help: bool('h'), version: bool(),
 } })
 let parsed: ReturnType<typeof parse>
 try { parsed = parse() } catch (e) { console.error(`${(e as Error).message.split('. ')[0]}\n\n${HELP}`); process.exit(1) }
 const { values: v, positionals: [cmd = process.stdout.isTTY && !parsed.values.help && !parsed.values.version ? 'ui' : 'help', file, ...rest] } = parsed
 if (v.home) process.env.MOON_HOME = path.resolve(v.home.replace(/^~(?=\/)/, process.env.HOME ?? '~'))
 const num = (x: string | undefined, name = 'value') => { if (x === undefined) return; const n = Number(x); if (!Number.isFinite(n) || x.trim() === '') throw new MoonError(`${name}: "${x}" is not a number`); return n }
-const N = (k: 't' | 'n' | 'from' | 'to' | 'scale' | 'quality' | 'fps' | 'crf' | 'mbps' | 'cols' | 'port' | 'duration' | 'dur' | 'at') => num(v[k], k.length > 1 ? `--${k}` : `-${k}`)
+const N = (k: 't' | 'n' | 'from' | 'to' | 'scale' | 'quality' | 'fps' | 'crf' | 'mbps' | 'cols' | 'port' | 'duration' | 'dur' | 'at' | 'spots' | 'size') => num(v[k], k.length > 1 ? `--${k}` : `-${k}`)
 const say = (o: any, human: string) => console.log(v.json ? JSON.stringify(o) : human)
 const row = (s: any) => `${String(s.t).padStart(7)}s  mean ${s.mean.toFixed(3)}  p99 ${s.p99.toFixed(2)}  black ${(s.black * 100).toFixed(0).padStart(3)}%  white ${(s.white * 100).toFixed(1).padStart(4)}%`
 const table = (rows: string[][]) => { const w = rows[0]?.map((_, i) => Math.max(...rows.map(r => r[i].length))) ?? []; return rows.map(r => r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(w[i]))).join('  ')).join('\n') }
@@ -141,11 +149,12 @@ const simple: Record<string, () => Promise<any> | any> = {
   list() { const d = H.ensure(), l = names().map(name => ({ name, about: about(path.join(d.scenes, `${name}.js`)), path: path.join(d.scenes, `${name}.js`) })); say(l, l.length ? table(l.map(s => [s.name, s.about])) : 'no scenes yet: moon new <name>') },
   async templates() { const { TEMPLATES } = await import('../ui/templates.ts'), l = [...Object.entries(TEMPLATES).map(([name, t]) => ({ name, about: t.note })), ...H.gallery().map(name => ({ name, about: about(path.join(ROOT, 'scenes', `${name}.js`)) }))]; say(l, table(l.map(s => [s.name, s.about]))) },
   async new() {
-    H.ensure(); const p = free(need(file, 'which name?')), k = v.template
+    H.ensure(); const p = free(need(file, 'which name?')), k = v.picture ? 'picture' : v.template
     if (v.shots) { const M = await import('./montage.ts'); return save(p, M.film(v.shots.split(',').map(s => path.basename(s.trim(), '.js')), { dur: N('dur'), from: N('from'), trans: v.trans ? M.transition(v.trans) : undefined }, n => names().includes(n))) }
     const { TEMPLATES } = await import('../ui/templates.ts')
     if (k && !TEMPLATES[k] && !H.gallery().includes(k)) throw new MoonError(`no template "${k}" — ${[...Object.keys(TEMPLATES), ...H.gallery()].join(', ')}`)
-    writeFileSync(p, !k ? readFileSync(path.join(ROOT, 'docs/template.js'), 'utf8') : TEMPLATES[k]?.source ?? readFileSync(path.join(ROOT, 'scenes', `${k}.js`), 'utf8')); say({ out: p }, p)
+    let pic = ''; if (k === 'picture') { const M = await import('./media.ts'), f = v.picture ?? M.listMedia().find(m => m.kind !== 'scan' && !m.gallery)?.file; if (!f) throw new MoonError('no picture in media/ yet: moon new <name> --picture photo.jpg'); const at = M.mediaFile(f, process.cwd()); pic = [H.dirs().media, path.join(ROOT, 'media')].includes(path.dirname(at)) ? path.basename(at) : path.basename(M.addMedia(at)) }
+    writeFileSync(p, !k ? readFileSync(path.join(ROOT, 'docs/template.js'), 'utf8') : TEMPLATES[k]?.source.replaceAll('PICTURE', pic) ?? readFileSync(path.join(ROOT, 'scenes', `${k}.js`), 'utf8')); say({ out: p }, p)
   },
   cp() { H.ensure(); const a = own(need(file, 'which scene?')), b = free(need(rest[0], 'to which name?')); fs.copyFileSync(a, b); say({ out: b }, b) },
   mv() { H.ensure(); const a = own(need(file, 'which scene?')), b = free(need(rest[0], 'to which name?')), films = H.rename(path.basename(a, '.js'), path.basename(b, '.js')); say({ out: b, films }, `${b}${films.length ? `\nupdated in ${films.join(', ')}` : ''}`) },
@@ -168,6 +177,23 @@ const simple: Record<string, () => Promise<any> | any> = {
       if (i < 0 || t > tl[i].end) throw new MoonError(`${t}s is outside the film (${def.duration}s)`); op = { op: 'split', i, t: t - tl[i].start, now: { dur: tl[i].end - tl[i].start, from: tl[i].from } }
     } else throw new MoonError(`moon cut: "${verb}"? add, set, split, move, rm`)
     return save(p, M.edit(src, op, n => n !== path.basename(p, '.js') && names().includes(n)))
+  },
+  async media() {
+    const d = H.ensure(), M = await import('./media.ts')
+    if (file === 'add') { need(rest[0], 'add which file?'); for (const f of rest) { const p = M.addMedia(f); say({ out: p, use: path.basename(p) }, `${p}\n  const x = await media('${path.basename(p)}')`) } return }
+    if (file === 'rm') { need(rest[0], 'remove which?'); for (const f of rest) say({ removed: f, to: M.removeMedia(f) }, `${f} → trash`); return }
+    if (file) throw new MoonError('moon media · moon media add <file…> · moon media rm <name…>')
+    const l = M.listMedia(); say(l, l.length ? table(l.map(m => [m.file, m.kind, mb(m.size).padStart(9), m.kind === 'scan' ? '' : m.faces === undefined ? 'not looked at' : `${m.faces} face${m.faces === 1 ? '' : 's'}${m.depth ? '  depth' : ''}${m.cut ? '  cut' : ''}`, m.gallery ? 'comes with MoonView' : ''])) : `nothing in ${d.media}: moon media add <file>`)
+  },
+  async look() {
+    H.ensure(); need(file, 'at which picture or video?'); await import('./host.ts'); const M = await import('./media.ts'), { look } = await import('./look.ts')
+    const pair = (t: string) => { const [k, at] = t.split('='), q = (at ?? '').split(',').map(Number); if (!/^[a-z]\w*$/i.test(k) || q.length !== 2 || !q.every(x => x >= 0 && x <= 1)) throw new MoonError(`--mark ${t}: write name=x,y with fractions of the picture, 0..1`); return [k, q] }
+    const o = { eyes: v.eyes?.split(',').map(Number), mark: v.mark && Object.fromEntries(v.mark.map(pair)), noDepth: v.depth === false, noCut: v.cut === false, spots: N('spots'), fps: N('fps'), from: N('from'), dur: N('dur'), size: N('size') }, f = (p: number[]) => p.map(x => x.toFixed(3)).join(' ')
+    for (const x of [file!, ...rest]) {
+      const r = await look(M.mediaFile(x, process.cwd()), o), m = r.marks, F = m.frames ? m.frames[0] : m.faces ?? []
+      say(r.kind === 'video' ? { ...r, marks: { faces: F, framesWithFaces: m.frames?.filter(l => l.length).length, tracks: m.tracks?.length } } : r, [`${path.basename(r.file)}   ${r.width}×${r.height}${r.frames ? `   ${r.frames} frames` : ''}`,
+        ...(F.length ? F.map((q, i) => `  face ${i}   eyeL ${f(q.eyeL)}   eyeR ${f(q.eyeR)}   nose ${f(q.nose)}   mouth ${f(q.mouth)}${q.score ? `   ${q.score.toFixed(2)}` : ''}`) : ['  no face found; if there is one:  --eyes x,y,x,y']), ...(m.frames ? [`  faces in ${m.frames.filter(l => l.length).length} frames · ${m.tracks?.length ?? 0} moving points`] : [`  ${m.spots?.length ?? 0} spots${r.depth ? ' · depth' : ''}${r.cut ? ' · cut-out' : ''}`]), ...Object.entries(m.points ?? {}).map(([k, p]) => `  ${k}   ${f(p)}`), `  ${r.preview}`].join('\n'))
+    }
   },
   cat() { H.ensure(); process.stdout.write(readFileSync(H.sceneFile(need(file, 'which scene?')), 'utf8')) },
   path() { const d = H.ensure(), p = file ? H.sceneFile(file) : d.home; say({ path: p }, p) },

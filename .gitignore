@@ -4,3 +4,4 @@ out
 *.log
 .vite
 .moon
+media/.look/*.look.png

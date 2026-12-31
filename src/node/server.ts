@@ -11,11 +11,12 @@ import { createServer as createVite, parseSync, type Plugin, type ViteDevServer 
 import { FORMATS, MoonError } from '../core/index.ts'
 import { ROOT } from './root.ts'
 import * as Cache from './cache.ts'
+import { infoOf, kindOf, listMedia, lookFile, mediaFile, freeName, packVideo } from './media.ts'
 import { ensure, soundFile, claim, release, posters, discard, rename } from './home.ts'
 
-const { home: HOME, scenes: SCENES, out: OUT } = ensure()
+const { home: HOME, scenes: SCENES, out: OUT, media: MEDIAS } = ensure()
 const UI = path.join(ROOT, 'src/ui'), CORE = path.join(ROOT, 'src/core')
-const MIME: Record<string, string> = { html: 'text/html; charset=utf-8', css: 'text/css', svg: 'image/svg+xml', woff2: 'font/woff2', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', mp4: 'video/mp4', mov: 'video/quicktime', wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg', aif: 'audio/aiff', aiff: 'audio/aiff' }
+const MIME: Record<string, string> = { jpeg: 'image/jpeg', webp: 'image/webp', avif: 'image/avif', html: 'text/html; charset=utf-8', css: 'text/css', svg: 'image/svg+xml', woff2: 'font/woff2', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', mp4: 'video/mp4', mov: 'video/quicktime', wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg', aif: 'audio/aiff', aiff: 'audio/aiff' }
 const MEDIA = ['mp4', 'mov', 'gif', 'png']
 const extOf = (f: string) => path.extname(f).slice(1).toLowerCase()
 
@@ -143,6 +144,19 @@ export async function serve(o: { port?: number; scene?: string }) {
     c.stdout!.on('data', d => { line += d; const ls = line.split('\n'); line = ls.pop()!; for (const l of ls) { let r: any; try { r = JSON.parse(l) } catch { continue } if (!r.name) continue; told++; if (r.error) failed.set(r.name, { error: r.error, mtime: at.get(r.name)! }); else failed.delete(r.name); push('posters', posterState()) } })
     c.on('error', () => { painter = undefined }); c.on('close', () => { painter = undefined; if (told) paint() }) // scenes saved meanwhile
   }
+  // pictures and videos: a new one is looked at by `moon look` in a child, one at a time; scenes that use it follow
+  const toLook: string[] = []; let looker: ChildProcess | undefined
+  const tellMedia = (changed: string[] = []) => push('media', { list: listMedia(), looking: toLook, changed })
+  const lookNext = () => {
+    if (looker || !toLook.length) return
+    const end = () => { if (!looker) return; looker = undefined; toLook.shift(); tellMedia(); lookNext() }
+    looker = spawn(process.execPath, [path.join(ROOT, 'bin/moon.mjs'), 'look', path.join(MEDIAS, toLook[0]), '--json'], { stdio: 'ignore' }); looker.on('error', end); looker.on('close', end)
+  }
+  fs.mkdirSync(MEDIAS, { recursive: true }); const news = new Set<string>(); let mt: any
+  const mediaWatch = fs.watch(MEDIAS, { recursive: true }, (_, f) => { // the marks are written last: depth and cut-out are there by then
+    const rel = String(f ?? ''), n = rel.startsWith(`.look${path.sep}`) ? (rel.endsWith('.json') ? rel.slice(6, -5) : '') : rel; if (!n || n.startsWith('.') || !kindOf(n)) return
+    news.add(n); clearTimeout(mt); mt = setTimeout(() => { tellMedia([...news]); news.clear() }, 250)
+  })
   const queue = new Queue(() => { push('jobs', queue.jobs) })
   vite = await createVite({
     configFile: false, root: UI, cacheDir: path.join(ROOT, 'node_modules/.vite-moon'), logLevel: 'error', clearScreen: false, appType: 'custom', publicDir: false,
@@ -190,7 +204,7 @@ export async function serve(o: { port?: number; scene?: string }) {
       case 'GET events':
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
         clients.add(res); req.on('close', () => clients.delete(res))
-        for (const [t, d] of [['scenes', listScenes()], ['outputs', listOutputs()], ['jobs', queue.jobs], ['posters', posterState()]] as const) res.write(`event: ${t}\ndata: ${JSON.stringify(d)}\n\n`)
+        for (const [t, d] of [['scenes', listScenes()], ['outputs', listOutputs()], ['jobs', queue.jobs], ['posters', posterState()], ['media', { list: listMedia(), looking: toLook, changed: [] }]] as const) res.write(`event: ${t}\ndata: ${JSON.stringify(d)}\n\n`)
         return
       case 'GET status': return { pid: process.pid, url: `http://127.0.0.1:${port}/`, home: HOME, clients: clients.size, jobs: queue.jobs }
       case 'POST show': { const b = await body(req); if (b.scene !== undefined && !fs.existsSync(scenePath(b.scene))) throw new Http(404, `no scene "${b.scene}"`); push('show', b); return { clients: clients.size } }
@@ -216,6 +230,19 @@ export async function serve(o: { port?: number; scene?: string }) {
         try { await vite.environments.client.transformRequest(`/@fs${p}?n=d${Date.now()}`); return { ok: true } } catch (e: any) { return { ok: false, message: String(e.message).replaceAll(HOME + '/', '').replaceAll(ROOT + '/', '').replace(/\x1b\[[0-9;]*m/g, ''), line: e.loc?.line, column: e.loc?.column } }
       }
       case 'GET audio': { const f = url.searchParams.get('file') ?? ''; if (!(MIME[extOf(f)] ?? '').startsWith('audio/') && !['mp4', 'mov'].includes(extOf(f))) throw new Http(400, 'not an audio file'); return sendFile(req, res, soundFile(f, SCENES)) }
+      case 'GET media-info': return infoOf(mediaFile(url.searchParams.get('file') ?? '', SCENES))
+      case 'GET media': {
+        const g = url.searchParams, p = mediaFile(g.get('file') ?? '', SCENES), part = g.get('part'), n = (k: string) => (g.has(k) ? Number(g.get(k)) : undefined)
+        if (part === 'depth' || part === 'cut') return sendFile(req, res, lookFile(p, `${part}.png`))
+        if (kindOf(p) !== 'video') return sendFile(req, res, p)
+        const b = await packVideo(p, { size: n('size'), fps: n('fps'), from: n('from'), dur: n('dur') }); res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': b.length }); res.end(b); return
+      }
+      case 'PUT media': {
+        if (req.headers['content-type'] !== 'application/octet-stream') throw new Http(415, 'expected bytes'); const kind = kindOf(String(arg)); if (!kind) throw new Http(400, `${arg}: pictures jpg png webp avif, videos mp4 mov webm gif, scans stl ply obj glb`)
+        if (Number(req.headers['content-length'] ?? 0) > 2e9) throw new Http(413, 'larger than 2 GB')
+        const tmp = path.join(MEDIAS, `.up-${process.pid}-${Date.now()}-${Math.floor(performance.now() * 1000) % 1e6}`); try { await pipeline(req, fs.createWriteStream(tmp, { flags: 'wx' })) } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
+        const to = freeName(String(arg)); fs.renameSync(tmp, to); const file = path.basename(to); if (kind !== 'scan') { toLook.push(file); lookNext() } tellMedia(); return { file }
+      }
       case 'GET cache': { if (!Cache.KEY.test(arg)) throw new Http(400, 'not a key'); const p = Cache.enabled() && Cache.find(arg); if (p) return sendFile(req, res, p); res.writeHead(204); res.end(); return }
       case 'PUT cache': {
         if (!Cache.KEY.test(arg)) throw new Http(400, 'not a key'); if (req.headers['content-type'] !== 'application/octet-stream') throw new Http(415, 'expected bytes')
@@ -251,7 +278,7 @@ export async function serve(o: { port?: number; scene?: string }) {
     catch (e: any) { if (e.code !== 'EADDRINUSE' || o.port || tries > 20) throw e.code === 'EADDRINUSE' ? new MoonError(`port ${port} is in use`) : e; port++ }
   }
   let closing = false
-  const close = async () => { if (closing) return; closing = true; release(); painter?.kill(); queue.stop(); outWatch.close(); for (const c of clients) c.end(); server.close(); server.closeAllConnections(); await vite.close() }
+  const close = async () => { if (closing) return; closing = true; release(); painter?.kill(); looker?.kill(); mediaWatch.close(); queue.stop(); outWatch.close(); for (const c of clients) c.end(); server.close(); server.closeAllConnections(); await vite.close() }
   for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { close().finally(() => process.exit(0)) })
   const url = `http://127.0.0.1:${port}/`; claim(url)
   return { url, close }

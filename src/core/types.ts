@@ -67,7 +67,7 @@ export interface LayerBase {
   name?: string
   opacity?: Sig
   /** visible only within [start, end] seconds, with soft edges of `fade` seconds */
-  when?: [number, number]; fade?: number
+  when?: [number, number]; fade?: number | [number, number]
   /** how it lands on layers below. Default 'add' for light, 'over' for solids/fields with alpha */
   blend?: 'add' | 'over' | 'screen' | 'mul' | 'max'
   /** effects applied to this layer only */

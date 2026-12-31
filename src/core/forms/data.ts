@@ -1,7 +1,11 @@
 // Forms made from data: letters, drawings, paths, clouds, meshes, bodies.
 import type { Form, Gen } from '../form.ts'
 import { form } from '../form.ts'
-import { lib, mk, x, type X, type Base } from './util.ts'
+import { lib, mk, x, v3, type X, type V3, type Base } from './util.ts'
+import { MoonError } from '../gpu.ts'
+import { parseScan, pinOf, wantMedia, type Media, type Pixels, type Shot } from '../media.ts'
+import { FILTERS } from '../picture.ts'
+import type { RGB } from '../types.ts'
 
 const L = (o: Base, k: number) => `${x(o.lum ?? 1)}*${k}`
 type V = [number, number, number]
@@ -46,6 +50,64 @@ export const text = (s: string, o: BitmapOpts & { weight?: number; font?: string
   const b = pixels(t.getImageData(0, 0, W, H).data, W, H, 'alpha'), sc = o.width ? o.width * H / W : undefined
   return bitmapForm(b, { ...o, size: sc ?? (typeof o.size === 'string' ? `(${o.size})*${H / px}` : (o.size ?? Math.min(0.6, 1.75 * px / W)) * H / px) }, 'text')
 })
+export interface PictureFormOpts extends Base {
+  /** the same placing as picture(), covering the frame without a size: with the default camera the two coincide. at: [x, y] or [x, y, z] in world units */ pin?: Shot['pin']; who?: number; at?: X[]; size?: X; angle?: X
+  /** 'light': samples go where the picture is bright, so that `morph` carries the light of one picture into another. 'area': evenly spread, each as bright as its place. Default 'light' */ by?: 'light' | 'area'
+  /** depth of the relief in world units, from the depth found by `moon look`, else from brightness (default 0). Seen by the default camera (front, dist 3) the picture stays exactly itself */ relief?: X
+  /** draw only along this many horizontal lines, or on a grid with this many rows of dots */ lines?: number; dots?: number
+  /** 0 colour (with `points(…, { rgb: true })`) … 1 black and white */ bw?: number; filter?: keyof typeof FILTERS | RGB
+  /** tones that become black and white, default [0, 1] */ levels?: [number, number]
+  /** only the subject */ cut?: boolean
+  /** rows of samples kept from the picture: more detail, more memory. Default 560, videos 220 */ res?: number
+  /** a video plays from second `from` at `speed` (default 0, 1) */ from?: number; speed?: number
+}
+/**
+ * A picture or video made of samples, each with its colour, its light and its depth. Seen from the front it is the picture itself; from there it can turn, fall apart, flow into another.
+ * With `by: 'light'` the same sample finds the same share of light in every picture: morph(marble, skin, k) moves light, it does not cross-fade.
+ */
+export function photo(media: Media, o: PictureFormOpts = {}): Form {
+  const m = wantMedia(media, 'forms.photo'); if (m.kind === 'scan') throw new MoonError('forms.photo: that is a 3D scan, use forms.mesh'); if (o.cut && !m.cut) throw new MoonError(`${m.file} has no cut-out yet: moon look ${m.file}`)
+  const h = Math.max(8, Math.min(m.height, Math.round(o.res ?? (m.kind === 'video' ? 220 : 560)))), w = Math.max(8, Math.round(h * m.aspect)), { z, pair } = pinOf(m, { pin: o.pin, who: o.who }), light = o.by !== 'area'
+  const wt = o.filter === undefined ? FILTERS.none : typeof o.filter === 'string' ? FILTERS[o.filter] : o.filter, [b0, b1] = o.levels ?? [0, 1], bw = o.bw ?? 0; if (!wt) throw new MoonError(`filter: ${Object.keys(FILTERS).join(', ')}`)
+  const side = (p: Pixels | undefined, i: number, j: number, wide: boolean) => { if (!p) return -1; const X = Math.min(p.width - 1.001, Math.max(0, (i + 0.5) / w * p.width - 0.5)), Y = Math.min(p.height - 1.001, Math.max(0, (j + 0.5) / h * p.height - 0.5)), a = X | 0, b = Y | 0, u = X - a, v = Y - b, g = (x: number, y: number) => { const k = (Math.min(p.height - 1, y) * p.width + Math.min(p.width - 1, x)) * 4; return wide ? (p.data[k] * 256 + p.data[k + 1]) / 65535 : p.data[k] / 255 }; return (g(a, b) * (1 - u) + g(a + 1, b) * u) * (1 - v) + (g(a, b + 1) * (1 - u) + g(a + 1, b + 1) * u) * v }
+  // one vec4 per cell: packed colour, depth, share of the row's light up to here, light; then one per row: share of all the light up to here
+  const fill = (p: Pixels) => {
+    const d = new Float32Array((w * h + h) * 4), rows = new Float64Array(h); let all = 0
+    for (let j = 0; j < h; j++) { let row = 0; const y0 = Math.floor(j / h * p.height), y1 = Math.max(y0 + 1, Math.floor((j + 1) / h * p.height)); for (let i = 0; i < w; i++) {
+      const x0 = Math.floor(i / w * p.width), x1 = Math.max(x0 + 1, Math.floor((i + 1) / w * p.width)); let r = 0, g = 0, b = 0; for (let y = y0; y < y1; y++) for (let X = x0; X < x1; X++) { const k = (y * p.width + X) * 4; r += p.data[k]; g += p.data[k + 1]; b += p.data[k + 2] }
+      const q = 1 / ((y1 - y0) * (x1 - x0) * 255), l0 = Math.max(0, r * q * wt[0] + g * q * wt[1] + b * q * wt[2]), T = (v: number) => Math.min(0.997, Math.max(0, (v + (l0 - v) * bw - b0) / Math.max(1e-3, b1 - b0))), R = T(r * q), G = T(g * q), B = T(b * q), Y = 0.299 * R + 0.587 * G + 0.114 * B, mask = o.cut ? side(m.cut, i, j, false) : 1
+      const [Lr, Lg, Lb] = [R, G, B].map(v => -Math.log(1 - v)), lum = (0.299 * Lr + 0.587 * Lg + 0.114 * Lb) * mask, top = Math.max(Lr, Lg, Lb, 1e-4), dep = side(m.depth, i, j, true); row += lum
+      d.set([Math.round(Lr / top * 255) * 65536 + Math.round(Lg / top * 255) * 256 + Math.round(Lb / top * 255), dep < 0 ? Y : dep, row, lum], (j * w + i) * 4)
+    } if (row > 0) for (let i = 0; i < w; i++) d[(j * w + i) * 4 + 2] /= row; all += row; rows[j] = all }
+    for (let j = 0; j < h; j++) { d[(w * h + j) * 4] = all ? rows[j] / all : (j + 1) / h; d[(w * h + j) * 4 + 1] = all / (w * h) } return d
+  }
+  const first = fill(m.pixels), s = x(o.size ?? (pair ? 0.5 : `max(G.stage.z/C.e.z/${x(m.aspect)},G.stage.w/C.e.z)`)), an = x(o.angle ?? 0), len = pair ? Math.hypot(...pair) : 1, un = pair ? [pair[0] / len, -pair[1] / len] : [1, 0], at = o.at ?? [0, 0], N = w * h
+  const f = lib(`var ci=0u; var cj=0u; var off=u.xy;
+  ${light ? `let ry=fract(q.y+u.w*1e-5); var lo=0u; var hi=${h - 1}u; while(lo<hi){ let md=(lo+hi)/2u; if(DATA[D0+${N}u+md].x<ry){lo=md+1u;}else{hi=md;} } cj=lo; let rx=fract(q.x+u.z*1e-5); lo=0u; hi=${w - 1}u; while(lo<hi){ let md=(lo+hi)/2u; if(DATA[D0+cj*${w}u+md].z<rx){lo=md+1u;}else{hi=md;} } ci=lo;`
+    : `let g=vec2f(q.x*${w}.,${o.lines ? `(floor(q.y*${o.lines}.)+.5)/${o.lines}.*${h}.` : `q.y*${h}.`}); ${o.dots ? `let gd=${h}./${o.dots}.; let gg=(floor(g/gd)+.5)*gd; off=fract(gg)+(u.xy-.5)*.7;` : 'let gg=g; off=fract(g);'} ci=min(u32(max(gg.x,0.)),${w - 1}u); cj=min(u32(max(gg.y,0.)),${h - 1}u);`}
+  let d=DATA[D0+cj*${w}u+ci]; let pk=u32(d.x); col=vec3f(f32(pk>>16u),f32((pk>>8u)&255u),f32(pk&255u))/255.; let S=${s}*${x(1 / len)};
+  let z=vec2f((f32(ci)+off.x)/${h}.,-(f32(cj)+off.y)/${h}.)-vec2f(${x(z[0])},${x(z[1])}); let flat=cmul(z,cmul(vec2f(${x(un[0])},${x(un[1])}),cs(${an})))*S;
+  let rz=(d.y-.5)*${x(o.relief ?? 0)}; pos=vec3f((flat+vec2f(${x(at[0] ?? 0)},${x(at[1] ?? 0)}))*(1.-rz/3.),rz+${x(at[2] ?? 0)});
+  let lm=max(dot(col,vec3f(.299,.587,.114)),.02); col/=lm; w=${light ? `DATA[D0+${N}u].y` : 'd.w'}*S*S*${x(m.aspect / 4)}*${x(o.lum ?? 1)};`, { n: o.n ?? 2.4e6, data: first, label: 'photo' })
+  if (m.kind !== 'video') return f
+  const live = new WeakSet<object>() // registered once per scene, however many times the form is used
+  return { ...f, emit(g) { const nm = f.emit(g); if (!live.has(g.dataSink)) { live.add(g.dataSink); let had = 0; g.dataSink.live.push({ offset: g.dataSink.add(first), async update(fr) { const n = m.at((o.from ?? 0) + fr.t * (o.speed ?? 1)); if (n === had) return null; had = n; return fill(await m.frame(n)) } }) } return nm } }
+}
+
+/**
+ * Lines between points that are close to each other, and a dot on each: constellations, nets, tracking graphs.
+ * Points: [[x,y,z], …], flat xyz numbers, or what a function of a seeded index returns. `near` = longest line, `links` = at most this many per point, `dot` radius of the nodes, `share` of samples on the dots.
+ */
+export function plexus(pts: number[][] | ArrayLike<number>, o: Base & { near?: number; links?: number; dot?: X; share?: X; move?: string } = {}): Form {
+  const P: number[][] = Array.isArray((pts as any)[0]) ? (pts as number[][]).map(p => [p[0], p[1], p[2] ?? 0]) : Array.from({ length: Math.floor(pts.length / 3) }, (_, i) => [0, 1, 2].map(c => (pts as ArrayLike<number>)[i * 3 + c])), n = P.length; if (n < 2) throw new MoonError('plexus: at least two points')
+  const near = o.near ?? 0.4, seen = new Set<number>(), E: [number, number, number][] = []
+  P.forEach((a, i) => { const l: [number, number][] = []; P.forEach((b, j) => { if (i !== j) { const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); if (d < near) l.push([d, j]) } }); l.sort((a, b) => a[0] - b[0]).slice(0, o.links ?? 4).forEach(([d, j]) => { const k = Math.min(i, j) * n + Math.max(i, j); if (!seen.has(k)) { seen.add(k); E.push([i, j, d]) } }) })
+  const d = new Float32Array((n + Math.max(1, E.length)) * 4); P.forEach((p, i) => d.set([...p, 1], i * 4)); let tot = 0; E.forEach(e => (tot += e[2])); let s = 0; E.forEach(([i, j, l], k) => { s += l / tot; d.set([i, j, s, 1 - l / near], (n + k) * 4) })
+  const mv = o.move ? `fn NAME(p0:vec3f,id:u32)->vec3f{ var p=p0; ${o.move} return p; }` : `fn NAME(p0:vec3f,id:u32)->vec3f{ return p0; }`, name = `plx${Math.abs([...mv].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7))}`
+  return lib(`if(u.w<${x(o.share ?? 0.3)}${E.length ? '' : '||true'}){ let k=min(u32(u.z*${n}.),${n - 1}u); pos=${name}(DATA[D0+k].xyz,k)+inBall(vec3f(u.xy,fract(u.w*97.)))*${x(o.dot ?? 0.006)}; w=${L(o, 0.02)}*${x(n / 12)}; }
+  else { var lo=0u; var hi=${Math.max(1, E.length) - 1}u; while(lo<hi){ let md=(lo+hi)/2u; if(DATA[D0+${n}u+md].z<u.x){lo=md+1u;}else{hi=md;} } let e=DATA[D0+${n}u+lo]; let a=u32(e.x); let b=u32(e.y); pos=mix(${name}(DATA[D0+a].xyz,a),${name}(DATA[D0+b].xyz,b),u.y); w=${L(o, 0.012)}*${x(Math.max(0.2, tot))}*sqrt(sat(e.w)); }`, { n: o.n ?? 6e5, data: d, label: 'plexus', fns: mv.replace('NAME', name) })
+}
+
 /** Anything you can draw on a 2D canvas (white = light), `draw(ctx, w, h)`. */
 export const drawing = (draw: (c: CanvasRenderingContext2D, w: number, h: number) => void, o: BitmapOpts & { w?: number; h?: number } = {}): Form => withHost(o.n ?? 1.5e6, g => {
   const w = o.w ?? 640, h = o.h ?? 640, t = g.host.createCanvas(w, h).getContext('2d'); t.fillStyle = t.strokeStyle = '#fff'; t.save(); draw(t, w, h); t.restore()
@@ -106,18 +168,28 @@ export function cloud(pts: Float32Array | number[], o: Base & { stride?: 3 | 4; 
   const s = o.stride ?? 3, N = Math.floor(pts.length / s), d = new Float32Array(N * 4); for (let i = 0; i < N; i++) d.set([pts[i * s], pts[i * s + 1], pts[i * s + 2], s === 4 ? pts[i * s + 3] : 1], i * 4)
   return lib(`let d=DATA[D0+i%${N}u]; pos=(d.xyz)*${x(o.scale ?? 1)}+inBall(u.xyz)*${x(o.size ?? 0.003)}; w=d.w*${L(o, 0.35)};`, { n: o.n ?? Math.max(5e5, Math.min(4e6, N * 4)), data: d, label: 'cloud' })
 }
-/** Surface of a triangle mesh: OBJ text or {positions, indices}. Fitted to radius 1 unless `fit:false`. `wire` = share of samples on the edges. */
-export function mesh(m: string | { positions: ArrayLike<number>; indices?: ArrayLike<number> }, o: Base & { fit?: boolean; size?: number; wire?: X } = {}): Form {
-  const P: number[][] = [], F: number[][] = []
-  if (typeof m === 'string') for (const l of m.split('\n')) { const t = l.trim().split(/\s+/); if (t[0] === 'v') P.push(t.slice(1, 4).map(Number)); else if (t[0] === 'f') { const k = t.slice(1).map(s => { const j = parseInt(s); return j < 0 ? P.length + j : j - 1 }); for (let j = 1; j + 1 < k.length; j++) F.push([k[0], k[j], k[j + 1]]) } }
-  else { for (let k = 0; k < m.positions.length; k += 3) P.push([m.positions[k], m.positions[k + 1], m.positions[k + 2]]); const id = m.indices ?? P.map((_, k) => k); for (let k = 0; k + 2 < id.length; k += 3) F.push([id[k], id[k + 1], id[k + 2]]) }
-  if (!F.length) throw new Error('mesh: no faces')
-  let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const p of P) { lo = lo.map((a, c) => Math.min(a, p[c])); hi = hi.map((a, c) => Math.max(a, p[c])) }
-  const mid = lo.map((a, c) => (a + hi[c]) / 2), k = o.fit === false ? 1 : (o.size ?? 0.9) * 2 / Math.max(...hi.map((a, c) => a - lo[c])), Q = P.map(p => p.map((a, c) => (o.fit === false ? a : (a - mid[c]) * k)))
-  const N = F.length, d = new Float32Array(N * 12), ar = F.map(([a, b, c]) => { const e = [0, 1, 2].map(j => Q[b][j] - Q[a][j]), g = [0, 1, 2].map(j => Q[c][j] - Q[a][j]); return Math.hypot(e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]) / 2 }), tot = ar.reduce((a, b) => a + b, 0)
-  let acc = 0; F.forEach((t, j) => { acc += ar[j] / tot; t.forEach((p, c) => d.set(Q[p], j * 12 + c * 4)); d[j * 12 + 3] = acc })
-  return lib(`var lo=0u; var hi=${N - 1}u; let tr=fract(q.x+u.w*.00001); while(lo<hi){ let md=(lo+hi)/2u; if(DATA[D0+md*3u].w<tr){lo=md+1u;}else{hi=md;} } var bc=u.xy; if(bc.x+bc.y>1.){bc=1.-bc;} if(u.z<${x(o.wire ?? 0.25)}){ let ed=u32(u.w*3.); if(ed==0u){bc.y=0.;} else if(ed==1u){bc.x=0.;} else {bc.y=1.-bc.x;} }
-  let A=DATA[D0+lo*3u].xyz; pos=A+(DATA[D0+lo*3u+1u].xyz-A)*bc.x+(DATA[D0+lo*3u+2u].xyz-A)*bc.y; w=${L(o, 0.5)};`, { n: o.n ?? 2e6, data: d, label: 'mesh' })
+export interface MeshOpts extends Base {
+  /** fit to radius `size` around the origin (default true) */ fit?: boolean; size?: number
+  /** share of samples on the edges of the triangles, 0..1. Default 0.25, 0 for scans */ wire?: X
+  /** which way is up in the file: 'y' (default) or 'z' (most STL scans) */ up?: 'y' | 'z'
+  /** a lamp in this direction: `col` and the light carried follow the angle of the surface, so a scan reads as stone. With `points(…, { solid: true })` it is opaque */ light?: V3
+  /** light where the lamp does not reach, 0..1 (default 0.08) */ ambient?: X
+}
+/** Surface of a triangle mesh: what `await media('head.stl')` returns, OBJ text or {positions, indices}. Fitted to radius 0.9 unless `fit:false`. */
+export function mesh(m: Media | string | { positions: ArrayLike<number>; indices?: ArrayLike<number> }, o: MeshOpts = {}): Form {
+  const g = typeof m === 'string' ? parseScan(new TextEncoder().encode(m).buffer as ArrayBuffer, 'obj') : m, P = g.positions, id = (g as { indices?: ArrayLike<number> }).indices, N = Math.floor((id?.length ?? (P?.length ?? 0) / 3) / 3), at = (k: number) => (id ? id[k] : k) * 3
+  if (!P || !(N > 0)) throw new MoonError('mesh: no faces'); const z = o.up === 'z'
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let k = 0; k < N * 3; k++) for (let c = 0; c < 3; c++) { const v = P[at(k) + c]; if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v }
+  const k = o.fit === false ? 1 : (o.size ?? 0.9) * 2 / Math.max(...hi.map((a, c) => a - lo[c])), mid = lo.map((a, c) => (o.fit === false ? 0 : (a + hi[c]) / 2)), d = new Float32Array(N * 12), ar = new Float64Array(N); let tot = 0
+  for (let j = 0; j < N; j++) {
+    for (let c = 0; c < 3; c++) { const q = at(j * 3 + c), X = (P[q] - mid[0]) * k, Y = (P[q + 1] - mid[1]) * k, Z = (P[q + 2] - mid[2]) * k; d[j * 12 + c * 4] = X; d[j * 12 + c * 4 + 1] = z ? Z : Y; d[j * 12 + c * 4 + 2] = z ? -Y : Z }
+    const e = (a: number, c: number) => d[j * 12 + a * 4 + c] - d[j * 12 + c], A = e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1), B = e(1, 2) * e(2, 0) - e(1, 0) * e(2, 2), C = e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0); tot += ar[j] = Math.hypot(A, B, C) / 2
+  }
+  let acc = 0; for (let j = 0; j < N; j++) { acc += ar[j] / tot; d[j * 12 + 3] = acc }
+  const scan = typeof m !== 'string' && !!(m as Media).isMedia
+  return lib(`var lo=0u; var hi=${N - 1}u; let tr=fract(q.x+u.w*.00001); while(lo<hi){ let md=(lo+hi)/2u; if(DATA[D0+md*3u].w<tr){lo=md+1u;}else{hi=md;} } var bc=u.xy; if(bc.x+bc.y>1.){bc=1.-bc;} if(u.z<${x(o.wire ?? (scan ? 0 : 0.25))}){ let ed=u32(u.w*3.); if(ed==0u){bc.y=0.;} else if(ed==1u){bc.x=0.;} else {bc.y=1.-bc.x;} }
+  let A=DATA[D0+lo*3u].xyz; let e1=DATA[D0+lo*3u+1u].xyz-A; let e2=DATA[D0+lo*3u+2u].xyz-A; pos=A+e1*bc.x+e2*bc.y; w=${L(o, 0.5)};
+  ${o.light ? `let nn=normalize(cross(e1,e2)+vec3f(0.,0.,1e-20)); let lit=mix(max(0.,dot(nn,normalize(${v3(o.light)}))),1.,${x(o.ambient ?? 0.08)}); col=vec3f(lit); w*=lit*2.;` : ''}`, { n: o.n ?? 2e6, data: d, label: 'mesh' })
 }
 
 const CAPS_SD = `fn capsSD(p:vec3f,D0:u32,N:u32,k:f32)->f32{ var d=9.; for(var j=0u;j<N;j++){ let a=DATA[D0+j*3u]; let b=DATA[D0+j*3u+1u]; let f=DATA[D0+j*3u+2u].y; let sc=vec3f(1.,1.,1./f); let pa=(p-a.xyz)*sc; let ba=(b.xyz-a.xyz)*sc; let t=sat(dot(pa,ba)/max(dot(ba,ba),1e-6)); d=smin(d,length(pa-ba*t)-mix(a.w,b.w,t),k); } return d; }

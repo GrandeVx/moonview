@@ -7,6 +7,7 @@ import { evalCamera, packCam, projectJS } from './camera.ts'
 import { buildAudio, featIndex, STRIDE, FEAT_RATE, type AudioTrack } from './audio/index.ts'
 import { Hud } from './hud.ts'
 import { LOOK_WGSL } from './look.ts'
+import { onLayer } from './post/kit.ts'
 import type { Frame, LayerDef, LayerRT, LayerBase, PostDef, PostRT, SceneDef } from './types.ts'
 
 export interface Host {
@@ -33,7 +34,12 @@ export class Ctx {
   private _depth?: GPUBuffer
   constructor(host: Host, o: EngineOpts, seed: number) { this.gpu = new Gpu(host.device); this.host = host; this.W = o.W; this.H = o.H; this.px = Math.min(o.W, o.H) / 1080; this.quality = o.quality ?? 1; this.seed = seed }
   begin() { this.enc = this.gpu.dev.createCommandEncoder() }
-  submit() { this.gpu.dev.queue.submit([this.enc.finish()]) }
+  submit() { this.gpu.dev.queue.submit([this.enc.finish()]); for (const t of this.old) t.destroy(); this.old = [] }
+  private old: { destroy(): void }[] = []
+  /** destroy a resource once the commands recorded so far have been sent */
+  retire(t: { destroy(): void }) { this.old.push(t) }
+  /** the scene's look right now, for layers that must come out of it unchanged (pictures) */
+  look: (f: Frame) => { exposure: number; gamma: number; curve: number } = () => ({ exposure: 1, gamma: 1, curve: 0 })
   /** submit work so far and keep recording. Always use ctx.enc afterwards. */
   flush() { this.submit(); this.begin() }
   /** shared z-buffer (u32, view depth × 65536), cleared to max each frame */
@@ -78,7 +84,7 @@ export class Stack {
       const own = d.name ? ctx.gpu.tex(ctx.W, ctx.H, 'rgba16float', d.name) : null
       s.own.push(own); if (d.name) ctx.setTex(d.name, own!)
       s.rts.push(await d.create(ctx))
-      s.posts.push(d.post?.length ? await PostChain.make(ctx, d.post) : null)
+      s.posts.push(d.post?.length ? await PostChain.make(ctx, onLayer(d.post.filter(Boolean))) : null)
       s.us.push(ctx.gpu.uniform(16))
       const m = d.blend ?? 'add'
       if (!s.comp.has(m)) s.comp.set(m, { p: await ctx.gpu.raster(`composite.${m}`, [{ name: 't', as: 'tex' }, { name: 'O', as: 'uniform:vec4f' }], 'fn fs(xy:vec2f,uv:vec2f)->vec4f{ return textureLoad(t,vec2i(xy),0)*O.x; }', 'rgba16float', BLEND[m]), u: [] })
@@ -111,7 +117,7 @@ export class Stack {
 const clearTex = (enc: GPUCommandEncoder, t: GPUTexture) => enc.beginRenderPass({ colorAttachments: [{ view: t.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }] }).end()
 export const layerOpacity = (d: LayerBase, f: Frame) => {
   let o = ev(d.opacity ?? 1, f) as number
-  if (d.when) { const [a, b] = d.when, k = Math.max(d.fade ?? 0, 1e-4); o *= d.fade ? smooth(a, a + k, f.t) * (b >= f.dur - 1e-3 ? 1 : 1 - smooth(b - k, b, f.t)) : f.t >= a - 1e-6 && f.t < b - 1e-6 ? 1 : 0 }
+  if (d.when) { const [a, b] = d.when, [i, j] = [d.fade ?? 0].flat(), k = j ?? i; o *= i || k ? (i ? smooth(a, a + i, f.t) : f.t >= a - 1e-6 ? 1 : 0) * (b >= f.dur - 1e-3 ? 1 : k ? 1 - smooth(b - k, b, f.t) : f.t < b - 1e-6 ? 1 : 0) : f.t >= a - 1e-6 && f.t < b - 1e-6 ? 1 : 0 }
   return o
 }
 /** seconds of history needed by the effects inside a list of layers */
@@ -124,6 +130,7 @@ export function group(layers: LayerDef[], o: LayerBase = {}): LayerDef {
   } }
 }
 
+const CURVE = { film: 0, log: 1, linear: 2 }
 export interface Renderer { def: any; W: number; H: number; fps: number; duration: number; out: GPUTexture; audio: AudioTrack; device: GPUDevice; frame(t: number): Promise<Frame>; still(t: number): Promise<Frame>; dispose(): void }
 
 export class Engine implements Renderer {
@@ -139,6 +146,7 @@ export class Engine implements Renderer {
   private constructor(host: Host, def: SceneDef, o: EngineOpts) {
     this.def = def; this.o = o; this.W = o.W; this.H = o.H; this.fps = o.fps ?? def.fps ?? 30; this.duration = def.duration; this.device = host.device
     this.ctx = new Ctx(host, o, def.seed ?? 1); this.ctx.simDt = 1 / (def.simRate ?? 60); this.ctx.shutter = (def.shutter ?? 0.5) / this.fps
+    const l = def.look ?? {}, curve = CURVE[l.curve ?? 'film']; this.ctx.look = f => ({ exposure: ev(l.exposure ?? 1, f), gamma: ev(l.gamma ?? 1, f), curve })
     const g = this.ctx.gpu
     this.G = g.uniform(400, 'G'); this.PB = g.uniform(2048, 'PP'); this.lookU = g.uniform(64, 'look')
     this.out = g.tex(o.W, o.H, 'rgba8unorm', 'out')
@@ -231,11 +239,12 @@ export class Engine implements Renderer {
     this.bindTime(f, this.at(t1))
     ctx.begin()
     if (ctx.hasDepth) g.write(ctx.depth(), (this.farDepth ??= new Uint32Array(ctx.W * ctx.H).fill(0xffffffff)))
+    for (const l of ctx.data.live) { const d = await l.update(f); if (d) g.write(this.bufs[2], d, l.offset * 16) }
     await this.stack.render(f, this.scene)
     const lit = this.hdr ? this.hdr.run(ctx, f, this.scene) : this.scene
     const l = def.look ?? {}, e = (s: any, d: any) => ev(s ?? d, f)
     const inv = e(l.invert, 0), bg = e(l.bg, [0, 0, 0]), fg = e(l.fg, [1, 1, 1])
-    g.write(this.lookU, new Float32Array([e(l.exposure, 1), e(l.gamma, 1), inv, e(l.grain, 0), { film: 0, log: 1, linear: 2 }[l.curve ?? 'film'], e(l.vignette, 0), 0, 0, ...bg, 0, ...fg, 0]))
+    g.write(this.lookU, new Float32Array([e(l.exposure, 1), e(l.gamma, 1), inv, e(l.grain, 0), CURVE[l.curve ?? 'film'], e(l.vignette, 0), 0, 0, ...bg, 0, ...fg, 0]))
     this.look.draw(ctx.enc, this.look.bind(lit, this.lookU), this.graded)
     let img = this.disp ? this.disp.run(ctx, f, this.graded) : this.graded
     if (this.stack.readsBack) { ctx.flush(); await this.stack.after(f) }

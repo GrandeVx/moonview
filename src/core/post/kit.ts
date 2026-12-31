@@ -71,6 +71,13 @@ export function pass(kind: string, space: Space, o: Fx, opts: Record<string, Sig
     return { render(_e, f, s, d) { const v: Vals = { mix: ev(o.mix ?? 1, f) }; for (const k in opts) v[k] = ev(opts[k], f); p.draw(0, d, v, s, ...names.map(n => ctx.layerTex(n))) }, dispose: p.dispose }
   } }
 }
+/** a layer holds light; effects made for the finished picture see it as it will look, and what they give back becomes light again */
+const LOOK = (dir: 'seen' | 'light'): PostDef => ({ kind: dir, space: 'hdr', async create(ctx) {
+  const p = await mk(ctx, dir, ['k:3'], ['_src'], dir === 'seen' ? 'let c=textureLoad(_src,vec2i(xy),0); let x=max(c.rgb,vec3f(0.))*o_k.x; var y=x; if(o_k.z<.5){y=1.-exp(-x);}else if(o_k.z<1.5){y=log2(1.+x*255.)/8.;} return vec4f(pow(clamp(y,vec3f(0.),vec3f(1.)),vec3f(o_k.y)),c.a);'
+    : 'let c=textureLoad(_src,vec2i(xy),0); let y=pow(clamp(c.rgb,vec3f(0.),vec3f(.997)),vec3f(1./o_k.y)); var x=y; if(o_k.z<.5){x=-log(1.-y);}else if(o_k.z<1.5){x=(exp2(y*8.)-1.)/255.;} return vec4f(x/max(o_k.x,1e-4),c.a);')
+  return { render(_e, f, s, d) { const l = ctx.look(f); p.draw(0, d, { 'k:3': [l.exposure, l.gamma, l.curve] }, s) }, dispose: p.dispose }
+} })
+export const onLayer = (l: PostDef[]): PostDef[] => l.flatMap((d, i) => [...(d.space !== 'hdr' && (l[i - 1]?.space ?? 'hdr') === 'hdr' ? [LOOK('seen')] : []), d, ...(d.space !== 'hdr' && (l[i + 1]?.space ?? 'hdr') === 'hdr' ? [LOOK('light')] : [])])
 export const INPUTS = (names: string[]) => `
 /** the image at any pixel position */
 fn img(xy:vec2f)->vec4f{ return _at(_src,xy); }

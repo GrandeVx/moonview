@@ -4,7 +4,7 @@
 
 Matematica in ingresso, luce in movimento in uscita. Un motore grafico per film generativi: scrivi una scena in JavaScript, la vedi dal vivo, la esporti come video per i social, con il suo suono. Tutto si può fare **da terminale**, quindi anche da un modello; lo studio è uno strato sopra lo stesso motore.
 
-[Installazione](#installazione) · [Primo film](#il-primo-film) · [Studio](#lo-studio) · [Comandi](#i-comandi) · [Demo](#i-progetti-demo) · [Per un modello](#per-un-modello) · [Come funziona](#come-funziona)
+[Installazione](#installazione) · [Primo film](#il-primo-film) · [Foto e video](#foto-video-e-scansioni-3d) · [Studio](#lo-studio) · [Comandi](#i-comandi) · [Demo](#i-progetti-demo) · [Per un modello](#per-un-modello) · [Come funziona](#come-funziona)
 
 ![L'elenco dei progetti](assets/readme/projects.jpg)
 
@@ -84,11 +84,33 @@ Da qui: `moon docs scene` spiega ogni campo, `moon docs forms` elenca le forme, 
 
 **Con la tua musica**: metti il brano in `~/MoonView/sounds` e prova `moon render reactor --audio brano.mp3 --duration 30`. In una scena tua: `audio: { file: 'brano.mp3' }`, poi `f.feat('low')` e `f.hit('kick')` muovono quello che vuoi.
 
+## Foto, video e scansioni 3D
+
+![Persone e marmi, allineati sugli occhi](assets/readme/marble.jpg)
+
+```sh
+moon media add foto.jpg          # la copia in ~/MoonView/media
+moon look foto.jpg               # trova occhi, profondità, soggetto; in un video anche i punti che si muovono
+moon new ritratto --picture foto.jpg
+```
+
+`moon look` lavora tutto su questo computer; la prima volta scarica i modelli (circa 170 MB, liberi). Stampa un'immagine con quello che ha trovato: se gli occhi non sono precisi, `--eyes x,y,x,y` li mette a mano. Da lì in poi una scena può:
+
+- **allineare** due volti sugli occhi e passare dall'uno all'altro: tendina ferma a metà, iride in iride, dissolvenze scritte in WGSL
+- lavorare in **bianco e nero** come con un filtro davanti all'obiettivo, e dare a una foto **i toni di un'altra** (`like`)
+- fare di una foto **punti di luce** che prendono rilievo, ruotano, diventano un altro volto o una statua in 3D
+- **seguire** volti e punti in un video, con linee, etichette e finestre ingrandite
+- ricolorare con le **palette**: `blueprint` `thermal` `spectral` `marble` e altre, o la tua
+
+`moon docs media` spiega tutto. Le immagini delle demo sono libere: autori e licenze in [`media/CREDITS.md`](media/CREDITS.md). Le fotografie del David sono di Jörg Bittner Unna, CC BY 3.0.
+
 ## Lo studio
 
 `moon` lo apre sull'elenco dei progetti: scrivi per cercare, clic o invio per aprire. Sotto ogni progetto ci sono duplica, rinomina e cestina; se hai già renderizzato un film, passandoci sopra parte.
 
 ![Un progetto aperto](assets/readme/studio.jpg)
+
+Trascina una foto, un video o una scansione sulla finestra: finisce in `media/` e nella scena.
 
 Dentro un progetto: il codice a sinistra, l'immagine a destra, sotto il tempo con suono, eventi e parametri.
 
@@ -128,6 +150,7 @@ moon cut viaggio move 3 1
 |---|---|
 | `moon list` · `new` · `cp` · `mv` · `rm` · `edit` | gestire i progetti; `rm` sposta nel Cestino |
 | `moon info` · `still` · `sheet` · `strip` · `check` · `listen` | guardare: dati, un fotogramma, tutto il film in un foglio, il movimento, gli errori, il suono |
+| `moon media` · `look` | le foto e i video, e cosa si vede dentro |
 | `moon posters` | un'immagine di ogni progetto, tutte in un foglio |
 | `moon render phasor iris -f 9:16,16:9` | esportare, anche più film e formati insieme; `--ext mov` o `gif`, `--scale 2` per il 4K, `--fps 60`, `-q 4` per la qualità massima |
 | `moon new film --shots a,b,c` · `cut` | montare un film da più scene |
@@ -137,7 +160,7 @@ moon cut viaggio move 3 1
 | `moon cache` | i calcoli lunghi già fatti: `denoise` è lento solo la prima volta |
 | `moon docs [argomento]` · `help` | la documentazione, l'elenco completo |
 
-I dati stanno in `~/MoonView`, separati dal programma: `scenes/` un file per film, `sounds/` la musica, `out/` film e fotogrammi, `moon.json` le preferenze. Per averne un'altra: `moon init cartella`, poi `--home cartella` o `MOON_HOME`.
+I dati stanno in `~/MoonView`, separati dal programma: `scenes/` un file per film, `sounds/` la musica, `media/` foto video e scansioni, `out/` film e fotogrammi, `moon.json` le preferenze. Per averne un'altra: `moon init cartella`, poi `--home cartella` o `MOON_HOME`.
 
 ## I progetti demo
 
@@ -156,6 +179,8 @@ Sono in [`scenes/`](scenes) come codice, senza i video: `install` li copia in `~
 | `denoise` | la vera ODE della diffusione: rumore → forma → rumore |
 | `plankton` | tuffo in un universo microscopico che contiene una galassia |
 | `inside` | un film di 43 secondi montato con le altre: un occhio si apre, si cade nella pupilla, in fondo c'è di nuovo l'occhio |
+| `marble` | l'occhio del David diventa un occhio vero; sei persone accanto al marmo che gli somiglia; la luce passa da uno all'altro e si fa statua |
+| `herd` | un video letto tre volte: punti seguiti, ingranditi, sollevati in rilievo; ogni punto trovato è una nota |
 | `reactor` | audio-reattivo: `moon render reactor --audio brano.mp3` |
 
 ## Per un modello
@@ -189,4 +214,4 @@ Ogni comando accetta `--json`. Con lo studio aperto, ogni file salvato aggiorna 
 
 `npm run check` · `npm test`
 
-Il carattere è Inconsolata, con licenza [SIL Open Font](assets/fonts/LICENSE).
+Il carattere è Inconsolata, con licenza [SIL Open Font](assets/fonts/LICENSE). `moon look` usa YuNet (MIT), Depth Anything V2 Small (Apache 2.0) e BiRefNet lite (MIT).

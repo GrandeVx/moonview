@@ -10,10 +10,11 @@ import ffmpegPath from 'ffmpeg-static'
 import { ROOT } from './root.ts'
 import { sceneFile, soundFile } from './home.ts'
 import { cache } from './cache.ts'
+import { near, nodeMedia } from './media.ts'
 import { MoonError } from '../core/index.ts'
 import type { Host } from '../core/engine.ts'
 
-Object.assign(globalThis, globals)
+Object.assign(globalThis, globals, { moonMedia: nodeMedia })
 export { ROOT }
 export const FFMPEG = ffmpegPath as unknown as string
 const CORE = pathToFileURL(path.join(ROOT, 'src/core/index.ts')).href
@@ -63,7 +64,7 @@ export function run(cmd: string, args: string[], input?: Uint8Array): Promise<Bu
 let bust = 0
 /** import a scene module from disk; returns its default export and source */
 export async function loadScene(file: string): Promise<{ def: any; source: string; file: string }> {
-  const p = sceneFile(file)
+  const p = sceneFile(file); near.dir = path.dirname(p)
   const m = await import(pathToFileURL(p).href + (bust++ ? `?v=${bust}` : '')).catch(e => { const x = e.code === 'ERR_MODULE_NOT_FOUND' && e.message.match(/'([^']+)' imported from (.*)$/); throw x ? new MoonError(`${path.basename(x[2])} imports ${path.basename(x[1])}, which does not exist`) : e })
   let def = m.default
   if (typeof def === 'function') def = await def()

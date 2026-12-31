@@ -29,6 +29,10 @@ Sizes in design px (short side = 1080) must be multiplied by `ctx.px`. Things mu
 `ctx.host.cache` (optional: get/put bytes by key) remembers them: Node keeps files in `.moon/cache` (`src/node/cache.ts`), the browser asks the server for the same files. The key is the hash of everything the result
 depends on, shader text included, so nothing is ever invalidated (`keyOf` in `sim/diffuse.ts`). Fresh and remembered results must go through the same encoding, or a film would change the second time.
 
+## Files from outside
+`media()` (`src/core/media.ts`) asks `globalThis.moonMedia` for bytes and for what is known about them, so it works at the top of a scene, before there is an engine. Two hosts: `src/node/media.ts`, and `src/ui/host.ts` through the server (`media-info`, `media`). A video arrives as numbered jpegs in one block: any frame, any order. What `moon look` finds (`src/node/look.ts`) is kept in `.look/` beside the file; depth is a png of two bytes, red·256 + green.
+`placed()` is the one place that decides where a picture lies: `picture`, `placeOf` and `forms.photo` must agree with it. Pictures are drawn through the inverse of the look (`ctx.look(f)`), so on screen they are themselves. `display` posts on a layer are wrapped the same way (`onLayer` in `post/kit.ts`).
+
 ## Cutting
 `src/node/montage.ts` edits the source of a film: it finds the shots in the syntax tree and rewrites only them. `moon cut` and the studio (`src/ui/montage.ts`) are two faces of its `edit(source, op)`.
 

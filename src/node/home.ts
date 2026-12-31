@@ -10,19 +10,20 @@ import { MoonError } from '../core/index.ts'
 const DEFAULT = path.join(os.homedir(), 'MoonView')
 const untilde = (p: string) => p.replace(/^~(?=\/|$)/, os.homedir())
 export const home = () => path.resolve(untilde(process.env.MOON_HOME || DEFAULT))
-export const dirs = () => { const h = home(); return { home: h, scenes: path.join(h, 'scenes'), sounds: path.join(h, 'sounds'), out: path.join(h, 'out'), state: path.join(h, '.moon'), config: path.join(h, 'moon.json') } }
+export const dirs = () => { const h = home(); return { home: h, scenes: path.join(h, 'scenes'), sounds: path.join(h, 'sounds'), media: path.join(h, 'media'), out: path.join(h, 'out'), state: path.join(h, '.moon'), config: path.join(h, 'moon.json') } }
 
 const NOTE = `# MoonView instance
 Films live here as code. Everything is done with the \`moon\` command, from any folder; add \`--json\` for machine-readable output.
-- \`scenes/\` one file per film · \`sounds/\` music that scenes name in \`audio: { file: 'track.mp3' }\` · \`out/\` rendered films and stills · \`moon.json\` defaults
+- \`scenes/\` one file per film · \`sounds/\` music that scenes name in \`audio: { file: 'track.mp3' }\` · \`media/\` pictures, videos and 3D scans for \`await media('david.jpg')\` · \`out/\` rendered films and stills · \`moon.json\` defaults
 - Start with \`moon help\`, \`moon docs craft\`, \`moon docs scene\`. The loop: \`moon new x\` → write \`scenes/x.js\` → \`moon check x\` → \`moon sheet x\` (look at the PNG) → \`moon render x\`.
+- Pictures: \`moon media add photo.jpg\`, \`moon look photo.jpg\` finds eyes, depth and cut-out (\`moon docs media\`).
 - Several scenes in one film: \`moon new film --shots a,b,c\`, then \`moon cut film\` (\`moon docs sequence\`).
 - If the studio is open, saving a scene updates the picture live; \`moon show x -t 3\` points it at a scene.
 `
 /** make an instance folder. Never overwrites; the gallery is copied only into a new one */
 export function init(dir: string): boolean {
   const h = path.resolve(untilde(dir)), scenes = path.join(h, 'scenes'), fresh = !fs.existsSync(scenes)
-  for (const d of ['scenes', 'sounds', 'out']) fs.mkdirSync(path.join(h, d), { recursive: true })
+  for (const d of ['scenes', 'sounds', 'media', 'out']) fs.mkdirSync(path.join(h, d), { recursive: true })
   if (fresh) for (const f of gallery()) fs.copyFileSync(path.join(ROOT, 'scenes', `${f}.js`), path.join(scenes, `${f}.js`))
   for (const [f, s] of [['moon.json', '{}\n'], ['CLAUDE.md', NOTE]]) if (!fs.existsSync(path.join(h, f))) fs.writeFileSync(path.join(h, f), s)
   return fresh
@@ -82,7 +83,7 @@ export function rename(from: string, to: string) {
 }
 
 // ---- defaults ----
-export const SETTINGS: Record<string, string> = { port: 'studio port', quality: 'samples of a render, 1 = as written', fps: 'frame rate of a render', crf: 'video quality, lower = better', mbps: 'bitrate ceiling, 0 = none', cache: 'disk for solved diffusions, GB (2), 0 = none' }
+export const SETTINGS: Record<string, string> = { port: 'studio port', quality: 'samples of a render, 1 = as written', fps: 'frame rate of a render', crf: 'video quality, lower = better', mbps: 'bitrate ceiling, 0 = none', cache: 'disk for solved diffusions and video frames, GB (2), 0 = none' }
 export function config(): Record<string, string> {
   const { config: p } = dirs(); if (!isFile(p)) return {}
   let c: any; try { c = JSON.parse(fs.readFileSync(p, 'utf8')) } catch (e: any) { throw new MoonError(`${p}: ${e.message}`) }

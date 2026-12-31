@@ -30,6 +30,8 @@ export class DataSink {
   fills: ((ctx: any, data: GPUBuffer) => Promise<void>)[] = []
   /** room for n vec4 computed on the GPU by `fill`; returns its offset */
   reserve(n: number, fill: (ctx: any, data: GPUBuffer, offset: number) => Promise<void>) { const o = this.size; this.size += n; this.fills.push((c, d) => fill(c, d, o)); return o }
+  /** data that changes with time (videos): `update` returns what to write over a chunk, or null when it is still right */
+  live: { offset: number; update(f: any): Promise<Float32Array | null> }[] = []
   merged() { let end = 4; for (const c of this.chunks) end = Math.max(end, (this.at.get(c)! + Math.ceil(c.length / 4)) * 4); const out = new Float32Array(end); for (const c of this.chunks) out.set(c, this.at.get(c)! * 4); return out }
 }
 

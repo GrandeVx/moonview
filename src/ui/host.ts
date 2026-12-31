@@ -1,12 +1,38 @@
 // The browser host: the same four things src/node/host.ts gives to the engine.
 import type { Host } from '../core/engine.ts'
+import type { MediaHost, MediaOpts, Pixels } from '../core/media.ts'
+import { shrink } from '../core/media.ts'
 import { api } from './api.ts'
 
 export async function loadFonts() {
   await Promise.all([300, 400, 500, 600].map(async w => { const f = new FontFace('Moon Mono', `url(/fonts/inconsolata-latin-${w}-normal.woff2)`, { weight: String(w) }); document.fonts.add(await f.load()) }))
 }
+// ---- pictures: a scene recompiles at every keystroke that matters, so files and decoded pictures are kept until they change ----
+const got = new Map<string, Promise<ArrayBuffer>>(), seen = new WeakMap<ArrayBufferLike, Promise<Pixels>>(), small = new WeakMap<Pixels, Pixels[]>()
+function part(file: string, what: 'bytes' | 'depth' | 'cut', v: number, o: MediaOpts) {
+  const url = api.mediaPart(file, what, v, o), have = got.get(url); if (have) { got.delete(url); got.set(url, have); return have }
+  const p = (async () => { const r = await fetch(url); if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `media not found: ${file}`); return r.arrayBuffer() })()
+  got.set(url, p); p.catch(() => got.delete(url)); if (got.size > 60) got.delete(got.keys().next().value!); return p
+}
+async function pixels(bytes: Uint8Array): Promise<Pixels> {
+  const b = await createImageBitmap(new Blob([bytes as any]), { premultiplyAlpha: 'none' }), g = new OffscreenCanvas(b.width, b.height).getContext('2d', { willReadFrequently: true })!
+  g.drawImage(b, 0, 0); const { width, height } = b; b.close(); return { width, height, data: g.getImageData(0, 0, width, height).data }
+}
+export const browserMedia: MediaHost = {
+  async read(file, o) {
+    const i = await api.mediaInfo(file), side = (k: 'depth' | 'cut') => (i[k] ? part(file, k, i[k], {}) : undefined)
+    const [bytes, depth, cut] = await Promise.all([part(file, 'bytes', i.v, i.pack ? o : {}), side('depth'), side('cut')]); return { ...i, bytes, depth, cut }
+  },
+  decode(bytes) {
+    if (bytes.byteLength !== bytes.buffer.byteLength) return pixels(bytes) // a frame of a video
+    let p = seen.get(bytes.buffer); if (!p) seen.set(bytes.buffer, (p = pixels(bytes))); return p
+  },
+  resize(p, w, h) { const l = small.get(p) ?? []; let r = l.find(x => x.width === w && x.height === h); if (!r) { l.push((r = shrink(p, w, h))); small.set(p, l) } return r },
+}
+
 const sounds = new Map<string, Promise<{ sr: number; L: Float32Array; R: Float32Array }>>()
 export async function browserHost(onError: (m: string) => void, onLost: (m: string) => void): Promise<Host> {
+  ;(globalThis as any).moonMedia = browserMedia
   const ad = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })
   if (!ad) throw new Error('no adapter')
   const l = ad.limits

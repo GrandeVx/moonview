@@ -304,6 +304,18 @@ export class Hud {
     return r
   }
   private ticksAlong(a: number, b: number, draw: (i: { p: number; major: boolean }) => void, step = 24) { const n = Math.floor((b - a) / step); for (let i = 0; i <= n; i++) draw({ p: a + i * step, major: i % 5 === 0 }) }
+  /**
+   * Tracking graph: a small square on every point, its id and coordinates, hairlines between neighbours. Points: `placeOf(m, shot, f).spots`, world [x,y,z] or design px [x,y].
+   * `near` longest line in design px (default 220), `links` per point (2), `size` of the squares (12), `labels` 'id' | 'xy' | 'both' | false (default 'both'), `every` labels one in n (1), `color` css colour of the squares, `fill` them (default true).
+   */
+  net(points: (Pt | { id: number; px: number[] })[], o: { near?: number; links?: number; size?: number; labels?: 'id' | 'xy' | 'both' | false; every?: number; color?: string; fill?: boolean; alpha?: number; text?: number } = {}) {
+    const P = points.flatMap((p, i) => { if (!Array.isArray(p)) return [{ id: (p as any).id as number, x: (p as any).px[0] as number, y: (p as any).px[1] as number }]; if (p.length < 3) return [{ id: i, x: p[0], y: p[1] }]; const q = this.at(p as number[]); return q[2] > 0 ? [{ id: i, x: q[0], y: q[1] }] : [] }).filter(p => p.x > -50 && p.y > -50 && p.x < this.W + 50 && p.y < this.H + 50)
+    const a = o.alpha ?? 1, near = o.near ?? 220, s = o.size ?? 12, done = new Set<string>()
+    for (const p of P) for (const q of P.filter(q => q !== p && Math.hypot(q.x - p.x, q.y - p.y) < near).sort((u, v) => Math.hypot(u.x - p.x, u.y - p.y) - Math.hypot(v.x - p.x, v.y - p.y)).slice(0, o.links ?? 2)) { const k = p.id < q.id ? `${p.id} ${q.id}` : `${q.id} ${p.id}`; if (done.has(k)) continue; done.add(k); this.hair(p.x, p.y, q.x, q.y, a * TONE.mid * (1 - 0.7 * Math.hypot(q.x - p.x, q.y - p.y) / near)) }
+    const draw = () => { for (const p of P) { if (o.fill !== false) this.rect(p.x - s / 2, p.y - s / 2, s, s, a); else this.frame(p.x - s / 2, p.y - s / 2, s, s, a) } }; if (o.color) this.withInk(o.color, this.bg, draw); else draw()
+    const l = o.labels ?? 'both', t = o.text ?? 14; if (l) for (const p of P) if (p.id % (o.every ?? 1) === 0) this.text([l !== 'xy' && String(p.id).padStart(2, '0'), l !== 'id' && `${p.x.toFixed(0)},${p.y.toFixed(0)}`].filter(Boolean).join('  '), p.x + s / 2 + 5, p.y + t * 0.35, { size: t, alpha: a * 0.85, halo: 0.5 })
+    return P
+  }
   /** Mark a point: `[x,y,z]` is world space, `[x,y]` design px. Default label: its px coordinates. Returns [x,y] or null when behind the camera. */
   marker(p: Pt, o: MarkerOpts = {}): [number, number] | null {
     let x = p[0], y = p[1]; if (p.length > 2) { const q = ONSCREEN.has(p) ? p as number[] : this.at(p); if (q[2] <= 0) return null; x = q[0]; y = q[1] }
