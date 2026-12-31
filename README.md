@@ -1,71 +1,126 @@
-<img src="assets/icon.svg" width="56" height="56" alt="">
+![MoonView](assets/readme/banner.jpg)
 
 # MoonView
 
-Matematica in ingresso, luce in movimento in uscita. Un motore grafico per film generativi, pensato perché **un modello lo usi al 100% da terminale**; la UI è un secondo ospite dello stesso motore.
+Matematica in ingresso, luce in movimento in uscita. Un motore grafico per film generativi: scrivi una scena in JavaScript, la vedi dal vivo, la esporti come video per i social, con il suo suono. Tutto si può fare **da terminale**, quindi anche da un modello; lo studio è uno strato sopra lo stesso motore.
+
+[Installazione](#installazione) · [Primo film](#il-primo-film) · [Studio](#lo-studio) · [Comandi](#i-comandi) · [Demo](#i-progetti-demo) · [Per un modello](#per-un-modello) · [Come funziona](#come-funziona)
+
+![L'elenco dei progetti](assets/readme/projects.jpg)
+
+## Installazione
+
+Servono:
+- **Node 24 o più recente** (`node --version`). Su Mac: `brew install node`.
+- **Una GPU.** Sviluppato e provato su macOS con Apple Silicon; Windows e Linux non sono stati provati.
+- **Per lo studio, un browser con WebGPU**: Chrome o Edge aggiornati.
+
+ffmpeg non va installato: arriva con le dipendenze.
 
 ```sh
+git clone https://github.com/GrandeVx/moonview
+cd moonview
 npm install
-./bin/moon.mjs install        # una volta sola: crea il comando `moon` e la cartella ~/MoonView
+./bin/moon.mjs install
 ```
-Da qui in poi `moon` funziona da qualsiasi cartella. Serve Node ≥ 24 e una GPU.
+
+L'ultimo comando fa due cose, una volta sola: rende disponibile `moon` da qualsiasi cartella e crea `~/MoonView`, dove staranno i tuoi progetti, già con le demo dentro. Controlla che sia tutto a posto e parti:
 
 ```sh
-moon                          # apre lo studio
-moon list                     # le scene
-moon new nome                 # una scena nuova (--template sound, iris, …)
-moon render phasor            # ~/MoonView/out/phasor.mp4, 1080×1920, con audio
-moon render phasor iris -f 9:16,16:9   # più film, più formati
-moon open phasor              # lo riproduce
-moon help                     # tutto il resto
+moon doctor
+moon
 ```
 
-## L'istanza
+**Aggiornare**: `git pull && npm install` nella cartella del programma. I tuoi progetti non vengono toccati.
+**Spostare il programma**: dopo averlo spostato, rilancia `./bin/moon.mjs install`.
+**Disinstallare**: `moon uninstall` toglie il comando e lascia `~/MoonView`.
 
-Il programma sta in questo repository, i dati in `~/MoonView`:
-
-| | |
+| se succede | allora |
 |---|---|
-| `scenes/` | un file per film; nasce con una copia della galleria |
-| `sounds/` | la musica: `audio: { file: 'brano.mp3' }` oppure `--audio brano.mp3` |
-| `out/` | film e fotogrammi |
-| `moon.json` | le preferenze: `moon config mbps 12` |
+| `command not found: moon` | apri un terminale nuovo; se non basta, `install` stampa la riga da aggiungere a `~/.zshrc` |
+| `moon needs Node 24 or newer` | aggiorna Node |
+| lo studio dice che manca WebGPU | apri lo stesso indirizzo in Chrome |
+| un render rallenta o si ferma | macOS toglie la GPU ai lavori lunghi: riprende da solo; se insiste, `--quality 0.5` |
 
-Un'altra istanza: `moon init cartella`, poi `--home cartella` o `MOON_HOME`. Lo studio è uno per istanza: `moon ui -d` lo lascia in sottofondo, `moon status` dice cosa gira, `moon stop` lo chiude, `moon show iris -t 4` porta la finestra aperta su quel momento. `moon uninstall` toglie il comando e lascia i dati.
+## Il primo film
+
+```sh
+moon new nodo            # crea ~/MoonView/scenes/nodo.js
+moon edit nodo           # lo apre nel tuo editor
+```
+
+Sostituisci il contenuto con questo:
+
+```js
+// un nodo di luce che diventa una sfera; la camera sussulta a ogni colpo
+import { scene, points, forms, morph, key, bloom } from 'moonview'
+
+export default scene({
+  duration: 8,
+  params: {
+    k: key([0, 0], [3, 1, 'inOutCubic'], [5, 1], [8, 0, 'inOutCubic']),
+    colpo: f => f.hit('kick', .3),
+  },
+  camera: { yaw: f => f.t * .3, pitch: .25, dist: f => 3 - .15 * f.P.colpo },
+  layers: [
+    points(morph([forms.trefoil(), forms.sphere()], { k: 'P.k', mode: 'flow' }), { n: 3e6 }),
+  ],
+  post: [bloom()],
+  audio: a => { for (let t = 0; t < 8; t++) a.kick(t) },
+  hud: (h, f) => h.minimal({ title: 'nodo -> sfera', sub: `k = ${f.P.k.toFixed(2)}` }),
+})
+```
+
+Poi guardalo e portalo fuori:
+
+```sh
+moon ui nodo                         # dal vivo: ogni salvataggio aggiorna l'immagine
+moon still nodo --set k=0.5          # un fotogramma, provando un valore senza toccare il file
+moon render nodo -f 9:16,1:1         # due video, verticale e quadrato
+moon open nodo                       # lo riproduce
+```
+
+Da qui: `moon docs scene` spiega ogni campo, `moon docs forms` elenca le forme, `moon docs craft` come si arriva a qualcosa di bello.
+
+**Con la tua musica**: metti il brano in `~/MoonView/sounds` e prova `moon render reactor --audio brano.mp3 --duration 30`. In una scena tua: `audio: { file: 'brano.mp3' }`, poi `f.feat('low')` e `f.hit('kick')` muovono quello che vuoi.
 
 ## Lo studio
 
-Si apre sull'elenco dei progetti: un'immagine per ciascuno, e passandoci sopra parte il film già renderizzato. Scrivi per cercare, frecce e invio (o un clic) per aprire; sotto ogni progetto duplica, rinomina, cestina. Dentro un progetto, `projects` in alto o il tasto `g` riportano all'elenco, `files` o `d` apre la colonna con progetti e film accanto al codice, `?` mostra tutti i comandi.
+`moon` lo apre sull'elenco dei progetti: scrivi per cercare, clic o invio per aprire. Sotto ogni progetto ci sono duplica, rinomina e cestina; se hai già renderizzato un film, passandoci sopra parte.
 
-## Come funziona
+![Un progetto aperto](assets/readme/studio.jpg)
+
+Dentro un progetto: il codice a sinistra, l'immagine a destra, sotto il tempo con suono, eventi e parametri.
+
+| tasto | | tasto | |
+|---|---|---|---|
+| `spazio` | play / pausa | `g` | tutti i progetti |
+| `←` `→` | un fotogramma, con `shift` un secondo | `d` | progetti e film accanto al codice |
+| `i` `o` `x` | inizio, fine, togli intervallo | `f` `e` | solo immagine, solo editor |
+| `1` … `4` | 9:16, 16:9, 1:1, 4:5 | `r` | render |
+| `cmd invio` | salva ed esegui | `l` `m` `p` | loop, audio, parametri |
+| `alt ↑` `↓` | cambia il numero sotto il cursore | `?` o `cmd k` | tutti i comandi |
+
+`moon ui -d` lo lascia in sottofondo, `moon stop` lo chiude, `moon show iris -t 4` porta la finestra aperta su quel momento.
+
+## I comandi
 
 | | |
 |---|---|
-| **Forma** | una funzione `campione → punto`, scritta in WGSL. Le forme si compongono: `morph`, `warp`, `repeat`, `trail`, `diffusion` restituiscono forme |
-| **Luce** | ogni campione deposita energia in un buffer HDR. Milioni per fotogramma, con motion blur e profondità di campo esatti |
-| **Parametri** | un segnale `f => valore` in `params` diventa `P.nome` in ogni shader e `f.P.nome` in JS |
-| **Suono** | `z = L + iR`: lo stesso numero complesso si ascolta e si disegna. Si sintetizza una partitura o si analizza un file |
-| **Tempo** | ogni istante è riproducibile al bit e raggiungibile direttamente |
+| `moon list` · `new` · `cp` · `mv` · `rm` · `edit` | gestire i progetti; `rm` sposta nel Cestino |
+| `moon info` · `still` · `sheet` · `strip` · `check` · `listen` | guardare: dati, un fotogramma, tutto il film in un foglio, il movimento, gli errori, il suono |
+| `moon posters` | un'immagine di ogni progetto, tutte in un foglio |
+| `moon render phasor iris -f 9:16,16:9` | esportare, anche più film e formati insieme; `--ext mov` o `gif`, `--scale 2` per il 4K, `--fps 60`, `-q 4` per la qualità massima |
+| `moon films` · `open` | cosa è stato renderizzato, riprodurlo |
+| `moon status` · `stop` · `doctor` | cosa gira, chiudere lo studio, controllare l'installazione |
+| `moon config mbps 12` | preferenze: `port` `quality` `fps` `crf` `mbps` |
+| `moon docs [argomento]` · `help` | la documentazione, l'elenco completo |
 
-## Per il modello
+I dati stanno in `~/MoonView`, separati dal programma: `scenes/` un file per film, `sounds/` la musica, `out/` film e fotogrammi, `moon.json` le preferenze. Per averne un'altra: `moon init cartella`, poi `--home cartella` o `MOON_HOME`.
 
-La skill è in `.claude/skills/moonview`. Il ciclo di lavoro:
+## I progetti demo
 
-```sh
-moon docs [argomento]         # l'API
-moon new nome                 # da template
-moon check nome               # errori WGSL sulla riga giusta, esposizione
-moon still nome -t 2.5        # un fotogramma
-moon sheet nome               # il film in un foglio
-moon strip nome -t 2          # fotogrammi consecutivi: il movimento
-moon listen nome -t 2         # il suono in testo: livelli, tempo, eventi, figura XY
-moon info nome -t 2           # durata, livelli, valori dei parametri
-moon still nome --set k=0.5 --solo 2   # prova senza toccare il file
-moon render nome [-q 4] [--scale 2] [--fps 60] [--ext mov]
-```
-Ogni comando accetta `--json`. Con lo studio aperto, ogni file salvato dal modello aggiorna l'immagine dal vivo.
-
-## La galleria
+Sono in [`scenes/`](scenes) come codice, senza i video: `install` li copia in `~/MoonView`, dove puoi aprirli, modificarli e renderizzarli. Per riavere una demo originale: `moon new iris-2 --template iris`.
 
 | scena | idea |
 |---|---|
@@ -81,8 +136,35 @@ Ogni comando accetta `--json`. Con lo studio aperto, ogni file salvato dal model
 | `plankton` | tuffo in un universo microscopico che contiene una galassia |
 | `reactor` | audio-reattivo: `moon render reactor --audio brano.mp3` |
 
+## Per un modello
+
+La skill è in [`.claude/skills/moonview`](.claude/skills/moonview/SKILL.md). Il ciclo di lavoro:
+
+```sh
+moon docs craft && moon docs scene    # l'API, per argomenti
+moon new nome                         # stampa il percorso del file da scrivere
+moon check nome                       # errori sulla riga giusta, esposizione
+moon sheet nome                       # il film in un foglio da guardare
+moon strip nome -t 2                  # fotogrammi consecutivi: il movimento
+moon listen nome -t 2                 # il suono in testo: livelli, tempo, eventi, figura
+moon render nome
+```
+Ogni comando accetta `--json`. Con lo studio aperto, ogni file salvato aggiorna l'immagine dal vivo.
+
+## Come funziona
+
+| | |
+|---|---|
+| **Forma** | una funzione `campione → punto`, scritta in WGSL. Le forme si compongono: `morph`, `warp`, `repeat`, `trail`, `diffusion` restituiscono forme |
+| **Luce** | ogni campione deposita energia in un buffer HDR. Milioni per fotogramma, con motion blur e profondità di campo esatti |
+| **Parametri** | un segnale `f => valore` in `params` diventa `P.nome` in ogni shader e `f.P.nome` in JS |
+| **Suono** | `z = L + iR`: lo stesso numero complesso si ascolta e si disegna. Si sintetizza una partitura o si analizza un file |
+| **Tempo** | ogni istante è riproducibile al bit e raggiungibile direttamente |
+
 ## Struttura
 
-`src/core` motore (nessuna dipendenza da Node o browser) · `src/node` CLI, export, server · `src/ui` studio · `scenes` film · `docs/api` riferimento · `docs/INTERNALS.md` per estendere il motore · `test`
+`src/core` motore (nessuna dipendenza da Node o browser) · `src/node` comando, export, server · `src/ui` studio · `scenes` demo · [`docs/api`](docs/api) riferimento · [`docs/INTERNALS.md`](docs/INTERNALS.md) per estendere il motore · `docs/banner.js` l'immagine in cima, fatta con MoonView · `test`
 
 `npm run check` · `npm test`
+
+Il carattere è Inconsolata, con licenza [SIL Open Font](assets/fonts/LICENSE).
