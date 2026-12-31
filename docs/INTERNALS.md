@@ -25,6 +25,13 @@ Wrap any user-written WGSL in `src('label', body)` so compile errors point to th
 Record into `ctx.enc`. `gpu.write` (queue.writeBuffer) takes effect before the *next submit*: never write the same uniform twice for two dispatches in one encoder (use several buffers, or `ctx.flush()`).
 Sizes in design px (short side = 1080) must be multiplied by `ctx.px`. Things must look the same at `--scale 0.5` and `1`, in 9:16 and 16:9.
 
+## Long computations
+`ctx.host.cache` (optional: get/put bytes by key) remembers them: Node keeps files in `.moon/cache` (`src/node/cache.ts`), the browser asks the server for the same files. The key is the hash of everything the result
+depends on, shader text included, so nothing is ever invalidated (`keyOf` in `sim/diffuse.ts`). Fresh and remembered results must go through the same encoding, or a film would change the second time.
+
+## Cutting
+`src/node/montage.ts` edits the source of a film: it finds the shots in the syntax tree and rewrites only them. `moon cut` and the studio (`src/ui/montage.ts`) are two faces of its `edit(source, op)`.
+
 ## Colour pipeline
 layers → scene-linear HDR (`rgba16float`, premultiplied alpha) → `hdr` posts → look (exposure, curve, bg/fg, grain) → `display` posts → HUD → `final` posts → 8 bit + dither.
 WGSL reserved words bite: don't name things `ref, target, from, sample, filter, mod, active, final, buffer, texture, common, set`…  No `%` precision tricks with big floats. `*` mixed with `^`/`|` needs parentheses.

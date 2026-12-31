@@ -1,11 +1,13 @@
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { nodeHost, ROOT } from '../src/node/host.ts'
 import { open, Reader, stats, renderVideo, makeRenderer } from '../src/node/render.ts'
-import { scene, points, forms, form, warp, field, particles, bloom, feedback, group, key, morph } from '../src/core/index.ts'
+import { scene, points, forms, form, warp, field, particles, bloom, feedback, group, key, morph, diffusion, sequence } from '../src/core/index.ts'
 
+const home = (process.env.MOON_HOME = mkdtempSync(path.join(os.tmpdir(), 'moon-engine-'))); after(() => rmSync(home, { recursive: true, force: true }))
 const make = async (def: any, W = 180, H = 320) => makeRenderer(await nodeHost(), def, { W, H, quality: 0.1 })
 const shot = async (r: any, t: number) => { await r.still(t); return new Reader(r).grab() }
 const film = () => scene({
@@ -29,6 +31,19 @@ test('brightness does not depend on samples or resolution', async () => {
 test('shader mistakes point at the user\'s line', async () => {
   await assert.rejects(make(scene({ duration: 1, layers: [points(warp(forms.dot(), 'let a = 1.;\nw = oops;'), { name: 'dot' })] })), /dot\.\w+:2:.*oops/s)
   await assert.rejects(make(scene({ duration: 1, layers: [field('col = vec2f(1.);', { name: 'sky' })] })), /sky:1/)
+})
+test('a solved diffusion is remembered: same picture, no matter the size, a new one when the form changes', async () => {
+  const kept = new Map<string, ArrayBuffer>(); let hits = 0
+  const host = { ...(await nodeHost()), cache: { get: async (k: string) => { const b = kept.get(k) ?? null; if (b) hits++; return b }, put: (k: string, b: ArrayBuffer) => { kept.set(k, b) } } }
+  const film = (r = 1) => scene({ duration: 1, params: { k: 0.7 }, layers: [points(diffusion([forms.trefoil(), warp(forms.polyline([[-r, 0, 0], [r, 0, 0], [0, r, 0]]), 'pos.y+=.1;')], { n: 4096, keys: 8, anchors: 256 }))] })
+  const at = async (def: any, W = 180, H = 320) => shot(await makeRenderer(host, def, { W, H, quality: 0.1 }), 0.5)
+  const first = await at(film()); assert.equal(kept.size, 2); assert.equal(hits, 0); assert.ok(stats(first, 180, 320).mean > 0.005)
+  assert.ok(first.equals(await at(film()))); assert.equal(hits, 2); await at(film(), 320, 180); assert.equal(kept.size, 2); await at(film(0.5)); assert.equal(kept.size, 3)
+})
+test('a film: shots, transitions, their sound under one track', async () => {
+  const s = (f: any, hz: number) => scene({ duration: 2, layers: [points(f)], audio: a => { a.tone({ at: 0, dur: 2, f: hz, amp: .3 }) } }), shots = [{ scene: s(forms.sphere(), 200) }, { scene: s(forms.trefoil(), 300), from: .5, trans: { kind: 'light', dur: .5 } }]
+  const r = await make(sequence(shots, { keep: .5, audio: a => { a.kick(1, .8, { as: 'hit' }) } })); assert.equal(r.duration, 3); assert.ok(r.audio.events.some(e => e.name === 'hit') && r.audio.events.some(e => e.name === 'tone'))
+  const one = await shot(r, 1.7); await shot(r, 0.2); assert.ok(one.equals(await shot(r, 1.7)))
 })
 test('a lost GPU does not lose the film', async () => {
   const r = await open(path.join(ROOT, 'docs/template.js'), { scale: 0.1, quality: 0.05 }), out = path.join(ROOT, 'out/_test.mp4')

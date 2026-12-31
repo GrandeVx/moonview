@@ -101,6 +101,25 @@ Dentro un progetto: il codice a sinistra, l'immagine a destra, sotto il tempo co
 | `cmd invio` | salva ed esegui | `l` `m` `p` | loop, audio, parametri |
 | `alt ↑` `↓` | cambia il numero sotto il cursore | `?` o `cmd k` | tutti i comandi |
 
+### Montare un film da più scene
+
+`new film`, nell'elenco dei progetti, chiede la scena d'apertura; le altre si aggiungono con `a`. I tagli stanno sopra la linea del tempo:
+
+![Il montaggio di inside](assets/readme/montage.jpg)
+
+- trascina un'inquadratura per spostarla, i suoi bordi per accorciarla, la diagonale per allungare la transizione
+- `c` la divide al cursore, `canc` la toglie, `cmd z` torna indietro
+- la riga sotto parla dell'inquadratura al cursore: durata, da che secondo della scena parte, come arriva
+
+Ogni gesto riscrive il file del film, e da terminale si fa lo stesso:
+
+```sh
+moon new viaggio --shots iris,plankton,rain --trans light:.8 --dur 5
+moon cut viaggio                             # le inquadrature, numerate
+moon cut viaggio set 2 --from 12 --trans iris:1
+moon cut viaggio move 3 1
+```
+
 `moon ui -d` lo lascia in sottofondo, `moon stop` lo chiude, `moon show iris -t 4` porta la finestra aperta su quel momento.
 
 ## I comandi
@@ -111,9 +130,11 @@ Dentro un progetto: il codice a sinistra, l'immagine a destra, sotto il tempo co
 | `moon info` · `still` · `sheet` · `strip` · `check` · `listen` | guardare: dati, un fotogramma, tutto il film in un foglio, il movimento, gli errori, il suono |
 | `moon posters` | un'immagine di ogni progetto, tutte in un foglio |
 | `moon render phasor iris -f 9:16,16:9` | esportare, anche più film e formati insieme; `--ext mov` o `gif`, `--scale 2` per il 4K, `--fps 60`, `-q 4` per la qualità massima |
+| `moon new film --shots a,b,c` · `cut` | montare un film da più scene |
 | `moon films` · `open` | cosa è stato renderizzato, riprodurlo |
 | `moon status` · `stop` · `doctor` | cosa gira, chiudere lo studio, controllare l'installazione |
-| `moon config mbps 12` | preferenze: `port` `quality` `fps` `crf` `mbps` |
+| `moon config mbps 12` | preferenze: `port` `quality` `fps` `crf` `mbps` `cache` |
+| `moon cache` | i calcoli lunghi già fatti: `denoise` è lento solo la prima volta |
 | `moon docs [argomento]` · `help` | la documentazione, l'elenco completo |
 
 I dati stanno in `~/MoonView`, separati dal programma: `scenes/` un file per film, `sounds/` la musica, `out/` film e fotogrammi, `moon.json` le preferenze. Per averne un'altra: `moon init cartella`, poi `--home cartella` o `MOON_HOME`.
@@ -134,6 +155,7 @@ Sono in [`scenes/`](scenes) come codice, senza i video: `install` li copia in `~
 | `one-light` | una lampada attraversa dieci equazioni |
 | `denoise` | la vera ODE della diffusione: rumore → forma → rumore |
 | `plankton` | tuffo in un universo microscopico che contiene una galassia |
+| `inside` | un film di 43 secondi montato con le altre: un occhio si apre, si cade nella pupilla, in fondo c'è di nuovo l'occhio |
 | `reactor` | audio-reattivo: `moon render reactor --audio brano.mp3` |
 
 ## Per un modello

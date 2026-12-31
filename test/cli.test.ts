@@ -28,6 +28,16 @@ test('scenes: new, cp, mv, cat, path, list', () => {
   const l = json('list').map((s: any) => s.name); assert.ok(['a', 'c', 'eye', 'loud'].every(n => l.includes(n)) && !l.includes('b'))
   assert.equal(moon('cat', 'a').out, fs.readFileSync(p, 'utf8').trim()); assert.equal(json('path', 'a').path, p); fails(/no film/, 'rm', 'a', 'none.mp4'); assert.ok(fs.existsSync(p)); fails(/scene not found/, 'still', 'ghost')
 })
+test('cutting: the file is rewritten, the rest of it stays', () => {
+  const p = path.join(home, 'scenes/trip.js'), text = () => fs.readFileSync(p, 'utf8'), list = (r: any) => r.shots.map((s: any) => `${s.scene} ${s.start} ${s.dur} ${s.trans?.kind ?? 'cut'}`)
+  assert.deepEqual(list(json('new', 'trip', '--shots', 'a,loud,a', '--dur', '2', '--trans', 'light:.5')), ['a 0 2 cut', 'loud 1.5 2 light', 'a 3 2 light'])
+  fs.writeFileSync(p, text().replace("{ scene: loud, dur: 2, trans: { kind: 'light', dur: 0.5 } },", "{ scene: loud, dur: 1 + 1, trans: { kind: 'light', dur: 0.5, amount: 2 } }, // loud, — è 🌑\n  // the end"))
+  assert.deepEqual(list(json('cut', 'trip', 'move', '2', '1')), ['loud 0 2 light', 'a 2 2 cut', 'a 3.5 2 light']); assert.match(text(), /\[\n  \{ scene: loud, dur: 1 \+ 1, trans: \{ kind: 'light', dur: 0\.5, amount: 2 \} \}, \/\/ loud, — è 🌑\n  \{ scene: a, dur: 2 \},\n  \/\/ the end\n/)
+  assert.deepEqual(list(json('cut', 'trip', 'set', '1', '--trans', 'cut', '--dur', '3')), ['loud 0 3 cut', 'a 3 2 cut', 'a 4.5 2 light'])
+  const s = json('cut', 'trip', 'split', '4').shots; assert.deepEqual(s.slice(1, 3).map((x: any) => [x.start, x.dur, x.from]), [[3, 1, 0], [4, 1, 1]]); assert.equal(json('cut', 'trip', 'rm', '1').shots.length, 3); assert.doesNotMatch(text(), /loud\.js/)
+  json('cp', 'a', 'my-b'); assert.equal(json('cut', 'trip', 'add', 'my-b', '--at', '1').shots[0].scene, 'my-b'); assert.deepEqual(json('mv', 'my-b', 'b2').films, ['trip']); assert.equal(json('cut', 'trip').shots[0].scene, 'b2')
+  const was = text(); fails(/no shot 9/, 'cut', 'trip', 'set', '9', '--dur', '1'); fails(/no scene "trip"/, 'cut', 'trip', 'add', 'trip'); fails(/no transition/, 'cut', 'trip', 'set', '1', '--trans', 'x'); fails(/not a film/, 'cut', 'a'); fails(/not a length/, 'cut', 'trip', 'set', '1', '--dur', '0'); assert.equal(text(), was)
+})
 test('films: names follow the format, tweaks work, results land in the instance', () => {
   const small = ['--scale', '0.1', '--quality', '0.05']
   const r = moon('render', 'a', '-f', '9:16,16:9', '--to', '0.2', '--json', ...small); assert.equal(r.code, 0, r.err)
@@ -51,7 +61,7 @@ test('posters: one per project, redone only when the scene changes, a broken sce
   assert.deepEqual(run().filter(r => r.out), []); const p = path.join(home, 'scenes/a.js'), later = new Date(Date.now() + 5000); fs.utimesSync(p, later, later); assert.deepEqual(run().filter(r => r.out).map(r => r.name), ['a'])
   fs.rmSync(path.join(home, 'scenes/bad.js'))
 })
-test('settings', () => { json('config', 'mbps', '12'); assert.equal(json('config').mbps, '12'); json('config', 'mbps', 'default'); assert.deepEqual(json('config'), {}); fails(/no setting/, 'config', 'nope', '1'); fails(/not a number/, 'config', 'crf', 'x') })
+test('settings', () => { assert.equal(json('cache').limit, 2e9); json('cache', 'clear'); json('config', 'mbps', '12'); assert.equal(json('config').mbps, '12'); json('config', 'mbps', 'default'); assert.deepEqual(json('config'), {}); fails(/no setting/, 'config', 'nope', '1'); fails(/not a number/, 'config', 'crf', 'x') })
 test('the studio: one per instance, found and closed from anywhere', async () => {
   const a = json('ui', 'a', '-d', '-p', '4977'); assert.equal(a.url, 'http://127.0.0.1:4977/#a'); assert.equal(json('ui').url, 'http://127.0.0.1:4977/')
   assert.equal((await fetch('http://127.0.0.1:4977/api/scene/a')).status, 200); assert.equal(json('status').studio.url, 'http://127.0.0.1:4977/'); fails(/no window/, 'show', 'a')

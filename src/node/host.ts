@@ -9,6 +9,7 @@ import path from 'node:path'
 import ffmpegPath from 'ffmpeg-static'
 import { ROOT } from './root.ts'
 import { sceneFile, soundFile } from './home.ts'
+import { cache } from './cache.ts'
 import { MoonError } from '../core/index.ts'
 import type { Host } from '../core/engine.ts'
 
@@ -38,7 +39,7 @@ export async function nodeHost(): Promise<Host> {
     device,
     createCanvas: (w, h) => createCanvas(w, h),
     uploadCanvas(canvas, tex) { device.queue.writeTexture({ texture: tex }, canvas.data(), { bytesPerRow: canvas.width * 4 }, [canvas.width, canvas.height]) },
-    decodeAudio: decodeAudio,
+    decodeAudio, cache,
   })
 }
 
@@ -63,7 +64,7 @@ let bust = 0
 /** import a scene module from disk; returns its default export and source */
 export async function loadScene(file: string): Promise<{ def: any; source: string; file: string }> {
   const p = sceneFile(file)
-  const m = await import(pathToFileURL(p).href + (bust++ ? `?v=${bust}` : ''))
+  const m = await import(pathToFileURL(p).href + (bust++ ? `?v=${bust}` : '')).catch(e => { const x = e.code === 'ERR_MODULE_NOT_FOUND' && e.message.match(/'([^']+)' imported from (.*)$/); throw x ? new MoonError(`${path.basename(x[2])} imports ${path.basename(x[1])}, which does not exist`) : e })
   let def = m.default
   if (typeof def === 'function') def = await def()
   if (!def?.duration) throw new MoonError(`${file}: default export must be a scene({...}) with a duration`)

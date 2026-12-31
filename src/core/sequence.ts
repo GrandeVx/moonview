@@ -3,6 +3,8 @@
 import { Engine, type Ctx, type EngineOpts, type Host, type Renderer } from './engine.ts'
 import { MoonError, src, type RasterProgram } from './gpu.ts'
 import { buildAudio, silence, FEAT_RATE, STRIDE, type AudioTrack } from './audio/index.ts'
+import { analyse } from './audio/analyse.ts'
+import { finish } from './audio/score.ts'
 import { easing, clamp, type Ease } from './signal.ts'
 import type { Frame, LayerDef, SceneDef, SequenceDef } from './types.ts'
 
@@ -24,7 +26,9 @@ export interface Shot {
   /** start inside the scene, seconds */ from?: number
   /** transition INTO this shot (the first shot arrives from black) */ trans?: Trans
 }
-export type SequenceOpts = Partial<Pick<SceneDef, 'title' | 'fps' | 'format' | 'audio' | 'post' | 'hud' | 'params' | 'look' | 'memory' | 'seed'>>
+export type SequenceOpts = Partial<Pick<SceneDef, 'title' | 'fps' | 'format' | 'audio' | 'post' | 'hud' | 'params' | 'look' | 'memory' | 'seed'>> & {
+  /** with `audio`: how much of the shots' own sound stays under it, 0..1 (default 0) */ keep?: number
+}
 
 const BODY: Record<string, string> = {
   cut: 'col=B(uv);',
@@ -46,6 +50,9 @@ const BODY: Record<string, string> = {
   blur: 'var a=vec3f(0.); let r=h4(u32(xy.x)+u32(xy.y)*8192u,9u).x; let R=.09*e*amt*vec2f(1./max(G.res.w,1.),min(G.res.w,1.)); for(var j=0;j<32;j++){ let t=(f32(j)+r)/32.; let o=sqrt(t)*cs((f32(j)+r)*2.39996)*R; a+=mix(lin(A(uv+o)),lin(B(uv+o)),k); } col=enc(a/32.);',
   spin: 'var a=vec3f(0.); let r=h4(u32(xy.x)+u32(xy.y)*8192u,9u).x; for(var j=0;j<16;j++){ let w=((f32(j)+r)/16.-.5)*e*.35*amt; let qa=rot(p-at,k*k*2.2*amt+w)*(1.-.35*k)+at; let qb=rot(p-at,-(1.-k)*(1.-k)*2.2*amt+w)*(1.+.35*(1.-k))+at; a+=mix(lin(A(uvOf(qa))),lin(B(uvOf(qb))),ss(.35,.65,k)); } col=enc(a/16.);',
 }
+
+/** names of the built-in transitions */
+export const TRANSITIONS = Object.keys(BODY)
 
 /** Cut scenes into a film. `sequence([{scene:a, dur:4}, {scene:b, dur:3, trans:{kind:'light', dur:.6}}])`. Transitions overlap the shots; sound crossfades with them unless `audio` gives one soundtrack for all (each shot then hears its own slice). */
 export function sequence(shots: Shot[], o: SequenceOpts = {}): SequenceDef & SequenceOpts {
@@ -95,10 +102,27 @@ function mixTracks(tr: AudioTrack[], tl: TimelineShot[], dur: number): AudioTrac
   return { sr, L, R, dur, events: events.sort((a, b) => a.t - b.t), feats, nFeat: nF }
 }
 
+/** the film's track over the shots' own */
+function over(a: AudioTrack, b: AudioTrack, keep: number, dur: number): AudioTrack {
+  if (a.silent || b.silent || !(keep > 0)) return a
+  const L = a.L.slice(), R = a.R.slice(); for (let i = 0; i < Math.min(L.length, b.L.length); i++) { L[i] += b.L[i] * keep; R[i] += b.R[i] * keep }
+  finish(L, R, { normalise: false, peak: 0.95 }); const an = analyse(L, R, a.sr, dur, { bpm: a.bpm })
+  return { ...a, L, R, feats: an.feats, nFeat: an.nFeat, events: [...a.events, ...b.events].sort((x, y) => x.t - y.t) }
+}
+
 /** the one layer of a sequence: renders the live shots and blends them */
 function film(shots: Shot[], tl: TimelineShot[], tracks: AudioTrack[], host: Host, o: EngineOpts): LayerDef {
   return { kind: 'film', blend: 'add', async create(ctx: Ctx) {
-    const live = new Map<number, { r: Engine; last: number }>(), progs = new Map<string, RasterProgram>(), U = ctx.gpu.uniform(64), black = ctx.gpu.tex(1, 1, 'rgba8unorm', 'black')
+    interface Live { ready: Promise<Engine>; last: number; /** its first frame is already drawn */ warm?: boolean }
+    const live = new Map<number, Live>(), progs = new Map<string, RasterProgram>(), U = ctx.gpu.uniform(64), black = ctx.gpu.tex(1, 1, 'rgba8unorm', 'black')
+    const drop = (k: number, l: Live) => { live.delete(k); l.ready.then(r => r.dispose(), () => {}) }
+    /** compile a shot. Ahead of time also bring its simulations to its first frame on the film's grid, so that the cut finds it ready */
+    const prepare = (i: number, ahead = false) => {
+      const have = live.get(i); if (have) return have
+      const s: Live = { ready: Engine.create(host, shots[i].scene, { ...o, fps: ctxFps(o, shots), audio: tracks[i] }), last: -9 }; live.set(i, s)
+      if (ahead) { const fps = ctxFps(o, shots), t = Math.ceil(tl[i].start * fps - 1e-6) / fps, lt = t - tl[i].start + tl[i].from; s.ready = s.ready.then(async r => { await r.still(lt); s.last = lt; s.warm = true; return r }) }
+      s.ready.catch(() => {}); return s // a failure is reported by whoever waits for the shot
+    }
     const prog = async (kind: string) => {
       let p = progs.get(kind); if (p) return p
       if (!BODY[kind] && !/[=;]/.test(kind)) throw new MoonError(`unknown transition "${kind}" — ${Object.keys(BODY).join(', ')}, or a WGSL body`)
@@ -114,24 +138,23 @@ ${BODY[kind] ?? src('transition', kind)}
       progs.set(kind, p); return p
     }
     const shoot = async (i: number, t: number) => {
-      let s = live.get(i)
-      if (!s) { s = { r: await Engine.create(host, shots[i].scene, { ...o, fps: ctxFps(o, shots), audio: tracks[i] }), last: -9 }; live.set(i, s) }
-      const lt = t - tl[i].start + tl[i].from, step = lt - s.last
+      const s = prepare(i), r = await s.ready
+      const lt = t - tl[i].start + tl[i].from, step = lt - s.last, drawn = s.warm && Math.abs(step) < 1e-6; s.warm = false; if (drawn) return r.out
       // playing on → next frame; jumping → let feedback effects build up their history
-      await (step > -1e-6 && step < 1.6 / s.r.fps ? s.r.frame(lt) : s.r.still(lt)); s.last = lt
-      return s.r.out
+      await (step > -1e-6 && step < 1.6 / r.fps ? r.frame(lt) : r.still(lt)); s.last = lt
+      return r.out
     }
     return {
       async render(_e, f: Frame, target) {
         const t = f.t, i = shotAt(tl, t), s = tl[i], tr = shots[i].trans, x = s.over > 0 ? (t - s.start) / s.over : 1, mixing = x < 1 && !!tr
-        for (const [k, l] of live) if (k !== i && k !== i + 1 && !(mixing && k === i - 1)) { l.r.dispose(); live.delete(k) }
-        const b = await shoot(i, t)
+        for (const [k, l] of live) if (k !== i && k !== i + 1 && !(mixing && k === i - 1)) drop(k, l)
+        const b = await shoot(i, t); if (tl[i + 1] && tl[i + 1].start - t < 3) prepare(i + 1, true)
         if (!mixing) { const p = await prog('cut'); p.draw(ctx.enc, p.bind(b, b, U), target); return }
         const a = i > 0 ? await shoot(i - 1, t) : black, p = await prog(tr!.kind), c = tr!.color ?? (tr!.kind === 'dip' ? [0, 0, 0] : [1, 1, 1])
         ctx.gpu.write(U, new Float32Array([easing(tr!.ease ?? 'smooth')(clamp(x)), tr!.amount ?? 1, tr!.soft ?? 0.3, tr!.angle ?? 0, ...(tr!.at ?? [0, 0]), 0, 0, ...c, 0, 0, 0, 0, 0]))
         p.draw(ctx.enc, p.bind(a, b, U), target)
       },
-      dispose() { for (const l of live.values()) l.r.dispose(); live.clear(); U.destroy(); black.destroy() },
+      dispose() { for (const [k, l] of live) drop(k, l); U.destroy(); black.destroy() },
     }
   } }
 }
@@ -140,21 +163,24 @@ const ctxFps = (o: EngineOpts, shots: Shot[]) => o.fps ?? shots[0].scene.fps ?? 
 const shotAt = (tl: TimelineShot[], t: number) => { let i = 0; while (i + 1 < tl.length && t >= tl[i + 1].start - 1e-6) i++; return i }
 
 const sounds = new WeakMap<object, { audio: AudioTrack; tracks: AudioTrack[] }>()
+/** a scene sounds the same in every cut of the film: re-cutting does not synthesise it again */
+const own = new WeakMap<object, Promise<AudioTrack>>()
+const soundOf = (s: SceneDef, host: Host) => { let p = own.get(s); if (!p) { own.set(s, (p = buildAudio(s.audio as any, s.duration, host))); p.catch(() => own.delete(s)) } return p }
 /** Compile a sequence. Shots compile when first needed and are released once passed. */
 export async function createSequence(host: Host, def: SequenceDef & SequenceOpts, o: EngineOpts): Promise<Renderer> {
   const shots = def.shots as Shot[], tl = timeline(shots), dur = tl[tl.length - 1].end, fps = o.fps ?? def.fps ?? shots[0].scene.fps ?? 30
   let audio: AudioTrack, tracks: AudioTrack[]
   const heard = sounds.get(def) // re-opened at another size: same sound
   if (heard) ({ audio, tracks } = heard)
-  else if (def.audio) { audio = await buildAudio(def.audio as any, dur, host); tracks = shots.map((s, i) => sliceTrack(audio, tl[i].start - tl[i].from, Math.max(s.scene.duration, tl[i].from + tl[i].end - tl[i].start))) }
   else {
-    const seen = new Map<SceneDef, Promise<AudioTrack>>()
-    tracks = await Promise.all(shots.map(s => { let p = seen.get(s.scene); if (!p) seen.set(s.scene, (p = buildAudio(s.scene.audio as any, s.scene.duration, host))); return p })); audio = mixTracks(tracks, tl, dur)
+    const keep = def.keep ?? 0
+    if (!def.audio || keep) { tracks = await Promise.all(shots.map(s => soundOf(s.scene, host))); audio = mixTracks(tracks, tl, dur) }
+    if (def.audio) { const a = await buildAudio(def.audio as any, dur, host); audio = keep ? over(a, audio!, keep, dur) : a; tracks = shots.map((s, i) => sliceTrack(audio, tl[i].start - tl[i].from, Math.max(s.scene.duration, tl[i].from + tl[i].end - tl[i].start))) }
   }
-  sounds.set(def, { audio, tracks })
-  const { shots: _s, isSequence: _i, ...rest } = def
-  const outer: SceneDef = { ...rest, duration: dur, fps, shutter: 0, look: { curve: 'linear', ...def.look }, layers: [film(shots, tl, tracks, host, { ...o, fps })] }
-  const e = await Engine.create(host, outer, { ...o, fps, audio })
+  sounds.set(def, { audio: audio!, tracks: tracks! })
+  const { shots: _s, isSequence: _i, keep: _k, ...rest } = def
+  const outer: SceneDef = { ...rest, duration: dur, fps, shutter: 0, look: { curve: 'linear', ...def.look }, layers: [film(shots, tl, tracks!, host, { ...o, fps })] }
+  const e = await Engine.create(host, outer, { ...o, fps, audio: audio! })
   e.def = Object.assign(outer, { shots, isSequence: true as const, timeline: tl })
   return e
 }

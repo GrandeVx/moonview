@@ -10,7 +10,11 @@ Results go to `out/<scene>.<ext>`, or `out/<scene>-16x9.<ext>` when the format i
 
 **Try without editing** (still, sheet, strip, check, render, info): `--set k=0.5` pins a param (`x,y,z` for vectors, repeatable) · `--solo <layer>` name or number from `moon info` · `--audio track.mp3` · `--duration 30`.
 **Several at once**: `moon render phasor iris -f 9:16,16:9`.
-**Defaults**: `moon config mbps 12`, `moon config mbps default`. Keys: port quality fps crf mbps. Flags win over them.
+**Defaults**: `moon config mbps 12`, `moon config mbps default`. Keys: port quality fps crf mbps cache. Flags win over them.
+
+**Films from several scenes**: `moon new trip --shots a,b,c`, then `moon cut trip …` (see `moon docs sequence`).
+
+**Cache**: `.moon/cache` keeps solved diffusions, the least used go beyond `moon config cache` GB (2; 0 = off). `moon cache clear` is always safe.
 
 **All the projects at a glance**: `moon posters` keeps one picture per scene (the most telling of five instants, redone when the file changes) and lays them on one sheet, `.moon/projects.jpg`: look at it instead of opening scenes one by one.
 

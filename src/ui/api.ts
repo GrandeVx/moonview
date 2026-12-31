@@ -1,4 +1,6 @@
 import type { Job, SceneInfo } from '../node/server.ts'
+import type { Op, ShotText } from '../node/montage.ts'
+export type { Op, ShotText }
 export type { Job, SceneInfo }
 export interface Output { file: string; size: number; mtime: number }
 
@@ -13,6 +15,9 @@ export const api = {
   write: (name: string, source: string) => call('PUT', `scene/${q(name)}`, { source }),
   create: (o: { name: string; from?: string; source?: string }) => call('POST', 'create', o),
   rename: (from: string, to: string) => call('POST', 'rename', { from, to }),
+  /** the shots of a film as its source writes them, after one edit */
+  montage: (name: string, source: string, op?: Op): Promise<{ source: string; shots: ShotText[] }> => call('POST', 'montage', { name, source, op }),
+  film: (name: string, scenes: string[]) => call('POST', 'film', { name, scenes }),
   meta: (o: Partial<SceneInfo>) => call('POST', 'meta', o),
   diagnose: (name: string): Promise<{ ok: boolean; message: string; line?: number; column?: number }> => call('GET', `diagnose/${q(name)}`),
   render: (o: any): Promise<Job> => call('POST', 'render', o),
@@ -23,6 +28,7 @@ export const api = {
   trash: (name: string) => call('POST', 'trash', { name }),
   folder: () => call('POST', 'folder', {}),
   out: (file: string, download = false) => `/api/out/${q(file)}${download ? '?download' : ''}`,
+  cache: (key: string) => `/api/cache/${key}`,
   audio: (file: string) => `/api/audio?file=${q(file)}`,
 }
 export interface Events { scenes: SceneInfo[]; outputs: Output[]; jobs: Job[]; files: { scenes: string[]; core: boolean }; show: Show; posters: Posters }

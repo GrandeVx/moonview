@@ -2,10 +2,10 @@
 import { h, fill, span } from './dom.ts'
 import { api, type SceneInfo, type Output, type Posters } from './api.ts'
 
-export interface ProjectActions { open(name: string): void; make(): void; duplicate(name: string): void; rename(name: string): void; trash(name: string): void; closed(): void }
+export interface ProjectActions { open(name: string): void; make(): void; film(): void; duplicate(name: string): void; rename(name: string): void; trash(name: string): void; closed(): void }
 export class Projects {
   private input = h('input', { spellcheck: false, placeholder: 'find', 'aria-label': 'find a project' }); private count = h('span.dimmer'); private grid = h('div.grid', { role: 'listbox', 'aria-label': 'projects' })
-  el = h('section.projects', { hidden: true }, h('div.line.find', null, this.input, this.count, h('span.gap'), h('button', { onclick: () => api.folder(), title: 'show the folder' }, window.MOON.home), h('button.on', { onclick: () => this.act.make() }, 'new project')), this.grid)
+  el = h('section.projects', { hidden: true }, h('div.line.find', null, this.input, this.count, h('span.gap'), h('button', { onclick: () => api.folder(), title: 'show the folder' }, window.MOON.home), h('button.on', { onclick: () => this.act.film(), title: 'several scenes on one timeline' }, 'new film'), h('button.on', { onclick: () => this.act.make() }, 'new project')), this.grid)
   private act: ProjectActions; private all: SceneInfo[] = []; private hits: SceneInfo[] = []; private films: Output[] = []; private posters: Posters = {}; private sel = ''; private current = ''; private hover: any
   constructor(act: ProjectActions) {
     this.act = act; this.input.oninput = () => { this.sel = ''; this.draw() }

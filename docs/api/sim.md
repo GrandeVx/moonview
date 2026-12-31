@@ -21,5 +21,5 @@ step sees `s N(dx,dy) lap grad() uv st cell h`; show sees `s at(p) slope(p)`. Pr
 diffuse({ to:[A,B], k:key([0,0],[2,1],[4,2]), trail:.12, gain:.14 })     // layer
 points(warp(diffusion(A,{k:'P.k'}), `pos = rotY(pos,T);`))                 // form: composes with morph/warp
 ```
-Exact score, precomputed trajectories: stateless and seekable; ~1.3 s and 117 MB per form at load; targets frozen at `at`.
+Exact score, precomputed trajectories: stateless and seekable; targets frozen at `at`. Solving takes seconds per form the first time (n × keys × anchors), then it is remembered in `.moon/cache` (8 bytes × n × keys; `moon cache`) under the hash of the form and its options: anything else in the scene can change, at any size, in the studio or from the terminal. GPU memory: 16 bytes × n × keys per form.
 Sims must be named and listed before their readers. `simRate` (60) should be a multiple of fps. Going back in time re-simulates from 0.

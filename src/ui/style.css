@@ -47,11 +47,20 @@ nav { width: 264px; flex: none; border-right: 1px solid var(--line); overflow: a
 
 .opening { position: absolute; inset: 0; background: #000; display: grid; place-items: center } .opening img { position: absolute; inset: 24px; width: calc(100% - 48px); height: calc(100% - 48px); object-fit: contain; opacity: .35 } .opening span { position: relative; background: #000; padding: 2px 10px }
 
+.montage { flex: none; border-top: 1px solid var(--line); position: relative; padding-top: 8px } .montage .tag { position: absolute; left: 16px; top: 22px; color: #6a6a6a; font-size: 12px }
+.shots { position: relative; height: 48px; margin: 0 88px; touch-action: none }
+.cut { position: absolute; top: 0; bottom: 0; overflow: hidden; display: flex; gap: 10px; background: #0b0b0b; box-shadow: inset 1px 0 #000, inset 0 1px #1e1e1e, inset 0 -1px #1e1e1e; color: #7a7a7a; font-size: 12px; line-height: 16px; white-space: pre }
+.cut:hover { background: #101010 } .cut.on { background: #141414; box-shadow: inset 1px 0 #000, inset 0 1px #fff, inset 0 -1px #1e1e1e } .cut.on .name { color: #fff } .cut.carried { opacity: .35 }
+.cut img { height: 48px; width: 27px; object-fit: cover; flex: none; pointer-events: none; opacity: .75 } .cut.on img { opacity: 1 } .cut .what { flex-direction: column; justify-content: center; gap: 0; min-width: 0 }
+.over { position: absolute; left: 0; top: 0; bottom: 0; border-right: 1px solid #555; background: linear-gradient(to bottom right, rgba(0, 0, 0, .75) calc(50% - .7px), #999 50%, transparent calc(50% + .7px)) }
+.room { flex: none; margin-right: -10px } .caret { position: absolute; top: -4px; bottom: -4px; width: 1px; background: #fff }
+.shot { height: 34px; line-height: 34px; gap: 20px; color: #6a6a6a } .bright { color: #fff } .shot button { color: #9c9c9c } .shot button:hover { color: #fff } .shot button:disabled { color: #333 }
+.num { width: 44px; color: #d0d0d0 } .num:hover, .num:focus { box-shadow: 0 1px #555 }
 .timeline { flex: none; border-top: 1px solid var(--line); position: relative; overflow: hidden }
 .scrub { position: absolute; inset: 0; width: 100%; height: 100%; outline: none; touch-action: none }
 .hair { position: absolute; top: 35px; left: 0; right: 0; height: 1px; pointer-events: none } .hair i, .bar i { display: block; height: 1px; width: 0; background: #fff }
 
-[data-view=picture] :is(header, .transport, .timeline, .left, .rule, .hair) { display: none } [data-view=picture] .picture { box-shadow: none }
+[data-view=picture] :is(header, .transport, .montage, .timeline, .left, .rule, .hair) { display: none } [data-view=picture] .picture { box-shadow: none }
 [data-view=editor] :is(.rule, .pane) { display: none } [data-view=editor] .left { width: auto !important; flex: 1 }
 
 .veil { position: fixed; inset: 0; z-index: 10; display: flex; justify-content: center; align-items: flex-start; padding-top: 16vh; background: rgba(0, 0, 0, .55) }
@@ -74,7 +83,7 @@ nav .job .line { flex-wrap: wrap; justify-content: space-between; column-gap: 12
 .viewer .line { line-height: 36px } .viewer .name { color: #fff }
 .bar.tall { margin: 0 16px; height: 13px; background: linear-gradient(#1e1e1e, #1e1e1e) center / 100% 1px no-repeat; padding: 6px 0 }
 
-.projects { flex: 1; min-height: 0; display: flex; flex-direction: column } [data-projects=on] :is(main, .transport, .timeline, .hair, header .group, header > :last-child) { display: none }
+.projects { flex: 1; min-height: 0; display: flex; flex-direction: column } [data-projects=on] :is(main, .transport, .montage, .timeline, .hair, header .group, header > :last-child) { display: none }
 .find { flex: none; border-bottom: 1px solid var(--line); line-height: 44px !important } .find input { width: 220px }
 .grid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr)); align-content: start }
 .project { min-width: 0; padding: 16px 16px 14px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-right: -1px; white-space: pre; color: #8a8a8a }

@@ -16,6 +16,7 @@ const NOTE = `# MoonView instance
 Films live here as code. Everything is done with the \`moon\` command, from any folder; add \`--json\` for machine-readable output.
 - \`scenes/\` one file per film · \`sounds/\` music that scenes name in \`audio: { file: 'track.mp3' }\` · \`out/\` rendered films and stills · \`moon.json\` defaults
 - Start with \`moon help\`, \`moon docs craft\`, \`moon docs scene\`. The loop: \`moon new x\` → write \`scenes/x.js\` → \`moon check x\` → \`moon sheet x\` (look at the PNG) → \`moon render x\`.
+- Several scenes in one film: \`moon new film --shots a,b,c\`, then \`moon cut film\` (\`moon docs sequence\`).
 - If the studio is open, saving a scene updates the picture live; \`moon show x -t 3\` points it at a scene.
 `
 /** make an instance folder. Never overwrites; the gallery is copied only into a new one */
@@ -71,8 +72,17 @@ export function discard(p: string) {
   const t = path.join(dirs().state, 'trash'); fs.mkdirSync(t, { recursive: true }); fs.renameSync(p, path.join(t, `${Date.now()}-${path.basename(p)}`)); return t
 }
 
+/** the films that import a scene */
+const importing = (name: string) => new RegExp(`(['"])\\./${name}\\.js\\1`, 'g')
+export const usedBy = (name: string) => { const d = dirs().scenes; return fs.readdirSync(d).filter(f => f.endsWith('.js') && f !== `${name}.js` && importing(name).test(fs.readFileSync(path.join(d, f), 'utf8'))).map(f => f.slice(0, -3)) }
+/** rename a scene; films that import it follow */
+export function rename(from: string, to: string) {
+  const d = dirs().scenes, films = usedBy(from); fs.renameSync(path.join(d, `${from}.js`), path.join(d, `${to}.js`))
+  for (const f of films) { const p = path.join(d, `${f}.js`); fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(importing(from), (_, q) => `${q}./${to}.js${q}`)) } return films
+}
+
 // ---- defaults ----
-export const SETTINGS: Record<string, string> = { port: 'studio port', quality: 'samples of a render, 1 = as written', fps: 'frame rate of a render', crf: 'video quality, lower = better', mbps: 'bitrate ceiling, 0 = none' }
+export const SETTINGS: Record<string, string> = { port: 'studio port', quality: 'samples of a render, 1 = as written', fps: 'frame rate of a render', crf: 'video quality, lower = better', mbps: 'bitrate ceiling, 0 = none', cache: 'disk for solved diffusions, GB (2), 0 = none' }
 export function config(): Record<string, string> {
   const { config: p } = dirs(); if (!isFile(p)) return {}
   let c: any; try { c = JSON.parse(fs.readFileSync(p, 'utf8')) } catch (e: any) { throw new MoonError(`${p}: ${e.message}`) }

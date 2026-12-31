@@ -1,6 +1,6 @@
 // The studio. State lives in the Player (picture) and on disk (scenes); this file only connects them to lines and keys.
 import { h, fill, stored, drag, clock, span, bytes } from './dom.ts'
-import { api, listen, type SceneInfo, type Output, type Job } from './api.ts'
+import { api, listen, type Op, type SceneInfo, type Output, type Job } from './api.ts'
 import { browserHost, loadFonts, Screen } from './host.ts'
 import { Player, type Fault } from './player.ts'
 import { Editor } from './editor.ts'
@@ -8,6 +8,7 @@ import { Timeline } from './timeline.ts'
 import { palette, ask, RenderSheet, Viewer, overlayOpen, closeOverlay, jobLine, progressText, type Command } from './overlay.ts'
 import { TEMPLATES } from './templates.ts'
 import { Projects } from './projects.ts'
+import { Montage } from './montage.ts'
 
 const app = document.getElementById('app')!
 const plain = (title: string, text: string) => fill(app, h('div.plain', null, h('p', null, title), h('p.dim', null, text)))
@@ -43,18 +44,22 @@ async function boot() {
   const screen = new Screen(host.device, canvas)
   let shownT = ''
   player = new Player(host, screen, {
-    loaded() { fault = null; showFault(); line.load(); fit(); player.on.tick(player.t); chrome(); const d = player.def!; void api.meta({ name, title: d.title, duration: player.duration, format: d.format }).catch(() => {}) },
+    loaded() { fault = null; showFault(); line.load(); montage.loading = montage.load(); fit(); player.on.tick(player.t); chrome(); const d = player.def!; void api.meta({ name, title: d.title, duration: player.duration, format: d.format }).catch(() => {}) },
     frame(f) { line.values(f); stat() },
-    tick(t) { let s = clock(t); if ((s += `/${player.duration}/${player.fps}`) !== shownT) { shownT = s; timeEl.textContent = clock(t); frameEl.textContent = `${String(Math.round(t * player.fps)).padStart(4, '0')} / ${Math.round(player.duration * player.fps)}` } line.draw() },
+    tick(t) { let s = clock(t); if ((s += `/${player.duration}/${player.fps}`) !== shownT) { shownT = s; timeEl.textContent = clock(t); frameEl.textContent = `${String(Math.round(t * player.fps)).padStart(4, '0')} / ${Math.round(player.duration * player.fps)}` } line.draw(); montage.tick() },
     state() { fit(); chrome(); line.draw() },
     fault(f) { void report(f) },
   })
   player.loop = loopOn.get(); player.mute(muted.get())
   const line = new Timeline(player); line.showParams = paramsOn.get()
+  // shots: the text in the editor is what gets cut, so unsaved words are not lost
+  const past: string[] = [], put = async (text: string) => { editor.patch(text); await run() }
+  const montage = new Montage(player, { source: () => editor.text, name: () => name, picture: s => projects.picture(s), open: s => void open(s), scenes: () => scenes.filter(s => s.name !== name && !s.film),
+    async edit(op: Op) { const text = editor.text; let r; try { r = await api.montage(name, text, op) } catch (e: any) { void report({ message: e.message }); throw e } if (r.source === text) return; past.push(text); await put(r.source) } })
   const editor = new Editor(editEl, { change: () => { dirty = editor.text !== saved; chrome() }, run: () => void run(), nudge: () => { clearTimeout(nudgeTimer); nudgeTimer = setTimeout(() => void run(), 160) }, words })
   let nudgeTimer: any
   const sheet = new RenderSheet(player, async () => { if (dirty) await run(); return !fault }, f => showFile({ file: f }))
-  const projects = new Projects({ open: n => (n === name && !fault ? showProjects(false) : void open(n)), make: () => create({ source: TEMPLATES.points.source }, 'new project'), duplicate: n => create({ from: n }, 'duplicate as', `${n}-2`), rename: n => rename(n), trash: n => void trash(n), closed: () => showProjects(false) })
+  const projects = new Projects({ open: n => (n === name && !fault ? showProjects(false) : void open(n)), make: () => create({ source: TEMPLATES.points.source }, 'new project'), film: () => newFilm(), duplicate: n => create({ from: n }, 'duplicate as', `${n}-2`), rename: n => rename(n), trash: n => void trash(n), closed: () => showProjects(false) })
   function showProjects(on: boolean) {
     if (on === projects.on || (!on && !name)) return
     if (on) { player.pause(); viewer.close(true); if (view !== 'split') setView(view); projects.open(name) } else projects.close()
@@ -64,7 +69,7 @@ async function boot() {
     try { await api.trash(n) } catch (e: any) { return void report({ message: e.message }) }
     if (n === name) { player.pause(); name = ''; dirty = false; history.replaceState(null, '', '#'); chrome() }
   }
-  fill(app, top, projects.el, h('main', null, drawer, left, rule, pane), bar, line.el, h('div.hair', null, hair))
+  fill(app, top, projects.el, h('main', null, drawer, left, rule, pane), bar, montage.el, line.el, h('div.hair', null, hair))
 
   function fit() {
     const [W, H] = player.r ? [player.r.W, player.r.H] : player.size(), r = stage.getBoundingClientRect(), pad = view === 'picture' ? 0 : 24, k = Math.min((r.width - pad * 2) / W, (r.height - pad * 2) / H); if (!(k > 0)) return
@@ -122,7 +127,7 @@ async function boot() {
   async function open(next: string, t?: number) {
     if (dirty && name) { if (disk !== null) { diskEl.hidden = false; return } await api.write(name, (saved = editor.text)); dirty = false }
     let s; try { s = await api.read(next) } catch (e: any) { fault = { message: e.message }; faultAt = null; return showFault() }
-    viewer.close(true); name = next; showProjects(false); saved = s.source; dirty = false; disk = null; diskEl.hidden = true; fault = null; showFault(); editor.open(saved); history.replaceState(null, '', `#${encodeURIComponent(name)}`); drawDrawer(); chrome()
+    viewer.close(true); name = next; past.length = 0; showProjects(false); saved = s.source; dirty = false; disk = null; diskEl.hidden = true; fault = null; showFault(); editor.open(saved); history.replaceState(null, '', `#${encodeURIComponent(name)}`); drawDrawer(); chrome()
     // until it runs, its own picture instead of the previous project
     const pic = projects.picture(name); fill(veilEl, pic ? h('img' as string, { src: pic, alt: '' }) : null, h('span.dimmer', null, `opening ${name}`)); veilEl.hidden = false
     let ok; try { ok = await compile() } finally { if (name === next) veilEl.hidden = true }
@@ -142,6 +147,8 @@ async function boot() {
   }
   fill(diskEl, h('div.line', null, h('span', null, 'changed on disk'), h('span.gap'), btn('take theirs', () => { if (disk === null) return; saved = disk; disk = null; dirty = false; diskEl.hidden = true; editor.patch(saved); void compile() }), btn('keep mine', () => void run())))
   const create = (o: { from?: string; source?: string }, label: string, dflt = '') => ask(label, dflt, async v => { const n = v.trim().replace(/\.js$/, '').replace(/\s+/g, '-'); await api.create({ name: n, ...o }); void open(n) })
+  /** a film starts with one scene; the others join in its montage */
+  const newFilm = () => palette(scenes.filter(s => !s.film).map(s => ({ label: s.name, note: s.about, run: () => ask('new film', '', async v => { const n = v.trim().replace(/\.js$/, '').replace(/\s+/g, '-'); await api.film(n, [s.name]); void open(n) }) })), '', 'which scene opens the film?')
   const rename = (old = name) => ask('rename to', old, async v => { const n = v.trim().replace(/\.js$/, '').replace(/\s+/g, '-'); if (n === old) return; if (old === name && dirty) await run(); await api.rename(old, n); if (old !== name) return; name = n; player.name = n; history.replaceState(null, '', `#${encodeURIComponent(n)}`); drawDrawer(); chrome() })
 
   // ---- drawer ----
@@ -165,6 +172,8 @@ async function boot() {
     { label: projects.on ? 'back to the project' : 'all projects', key: 'g', run: () => showProjects(!projects.on) },
     ...scenes.filter(s => s.name !== name).map(s => ({ label: `open ${s.name}`, note: s.title, run: () => void open(s.name) })),
     ...Object.entries(TEMPLATES).map(([k, t]) => ({ label: `new project from ${k}`, note: t.note, run: () => create({ source: t.source }, 'new project') })),
+    { label: 'new film from scenes', note: 'shots, transitions, one timeline', run: newFilm },
+    ...(montage.on ? [{ label: 'add shot', key: 'a', run: () => montage.add() }, { label: 'split shot here', key: 'c', run: () => montage.split() }, { label: 'remove shot', key: 'delete', run: () => montage.remove() }] : []),
     ...(name ? [{ label: 'duplicate project', run: () => create({ from: name }, 'duplicate as', `${name}-2`) }, { label: 'rename project', run: () => rename() }, { label: 'move project to trash', run: () => void trash(name).then(() => showProjects(true)) }, { label: 'save and run', key: 'cmd enter', run: () => void run() }, { label: 'render', key: 'r', run: () => sheet.open() }] : []),
     { label: player.playing ? 'pause' : 'play', key: 'space', run: () => void player.toggle() },
     ...FORMATS.map((f, i) => ({ label: `format ${f}`, key: String(i + 1), run: () => void player.setFormat(f).then(chrome) })), ...QUALITY.map(([l, q]) => ({ label: `quality ${l}`, run: () => void player.setQuality(q).then(chrome) })),
@@ -180,11 +189,13 @@ async function boot() {
     if (mod && k === 'k') { e.preventDefault(); return overlayOpen() ? closeOverlay() : palette(commands()) }
     if (mod && (k === 's' || k === 'enter')) { if (!e.defaultPrevented) { e.preventDefault(); if (!overlayOpen()) void run() } return }
     if (projects.on && !mod && !overlayOpen()) return projects.focus()
+    if (mod && k === 'z' && !e.shiftKey && !projects.on && !overlayOpen() && past.length && e.target === document.body) { e.preventDefault(); return void put(past.pop()!) } // the last cut
     if (mod || e.altKey || overlayOpen() || editor.view.dom.contains(e.target as Node) || /^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) return
     if (viewer.on) { if (k === 'escape') { viewer.close(); drawDrawer(); e.preventDefault(); return } if (k === ' ') { e.preventDefault(); return viewer.toggle() } }
     const on: Record<string, () => void> = {
       ' ': () => void player.toggle(), arrowleft: () => player.step(e.shiftKey ? -Math.round(player.fps) : -1), arrowright: () => player.step(e.shiftKey ? Math.round(player.fps) : 1), home: () => player.seek(player.inOut[0]), end: () => { player.pause(); player.seek(player.inOut[1]) },
       g: () => showProjects(true), f: () => setView('picture'), e: () => setView('editor'), d: toggleDrawer, p: toggleParams, r: () => { if (name) sheet.open() }, l: () => setLoop(!player.loop), m: () => setMute(!muted.get()), i: () => mark(0), o: () => mark(1), x: () => { player.setRange(null); line.statics() }, s: () => { if (player.solo !== null) void player.setSolo(null).then(chrome) },
+      ...(montage.on ? { a: () => montage.add(), c: () => montage.split(), backspace: () => montage.remove(), delete: () => montage.remove() } : {}),
       enter: () => { if (view === 'picture') setView('split'); editor.view.focus() }, escape: () => { if (view !== 'split') setView(view) }, '?': () => palette(commands()), '/': () => palette(commands()),
       ...Object.fromEntries(FORMATS.map((f, i) => [String(i + 1), () => void player.setFormat(f).then(chrome)])),
     }

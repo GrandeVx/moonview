@@ -19,8 +19,8 @@ const score = (q: string, s: string) => { // subsequence match, contiguous and e
   const at = a.indexOf(q); if (at >= 0) return 1000 - at - (at && a[at - 1] !== ' ' ? 50 : 0)
   for (const ch of q) { if (ch === ' ') continue; const j = a.indexOf(ch, i); if (j < 0) return -1; run = j === i ? run + 1 : 0; sc += run * 2 - (j - i) * 0.1; i = j + 1 } return sc
 }
-export function palette(all: Command[], start = '') {
-  const input = h('input', { spellcheck: false, placeholder: 'command', value: start, 'aria-label': 'command' }), list = h('div.list', { role: 'listbox' })
+export function palette(all: Command[], start = '', hint = 'command') {
+  const input = h('input', { spellcheck: false, placeholder: hint, value: start, 'aria-label': hint }), list = h('div.list', { role: 'listbox' })
   let hits: Command[] = [], sel = 0
   const draw = () => {
     fill(list, hits.map((c, i) => h('div.item' + (i === sel ? '.on' : ''), { role: 'option', onpointermove: () => { if (sel !== i) { sel = i; mark() } }, onclick: () => run(c) }, h('span', null, c.label), c.note ? h('span.note', null, c.note) : null, h('span.key', null, c.key ?? ''))))

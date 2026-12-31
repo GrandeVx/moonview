@@ -5,11 +5,13 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { pipeline } from 'node:stream/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer as createVite, parseSync, type Plugin, type ViteDevServer } from 'vite'
 import { FORMATS, MoonError } from '../core/index.ts'
 import { ROOT } from './root.ts'
-import { ensure, soundFile, claim, release, posters, discard } from './home.ts'
+import * as Cache from './cache.ts'
+import { ensure, soundFile, claim, release, posters, discard, rename } from './home.ts'
 
 const { home: HOME, scenes: SCENES, out: OUT } = ensure()
 const UI = path.join(ROOT, 'src/ui'), CORE = path.join(ROOT, 'src/core')
@@ -30,7 +32,7 @@ function inside(dir: string, name: unknown, ext = ''): string {
 const scenePath = (name: unknown) => inside(SCENES, name, '.js')
 
 // ---- scenes and files ------------------------------------------------------------------------------------------------
-export interface SceneInfo { name: string; title?: string; /** first line of the file */ about?: string; duration?: number; format?: string; mtime: number }
+export interface SceneInfo { name: string; title?: string; /** first line of the file */ about?: string; duration?: number; format?: string; /** cut from other scenes */ film?: boolean; mtime: number }
 /** what the browser learned by actually running a scene (computed durations, sequences) */
 const learned = new Map<string, Partial<SceneInfo>>()
 function listScenes(): SceneInfo[] {
@@ -40,7 +42,7 @@ function listScenes(): SceneInfo[] {
     try {
       const p = path.join(SCENES, f), mtime = fs.statSync(p).mtimeMs, src = fs.readFileSync(p, 'utf8'), body = src.slice(Math.max(0, src.lastIndexOf('export default')))
       const about = src.match(/^\/\/ ?(.*)/)?.[1], title = body.match(/\btitle\s*:\s*(['"`])(.*?)\1/)?.[2], dur = body.match(/\bduration\s*:\s*([\w.]+)\s*[,}\n]/)?.[1], duration = dur && /^[a-z_]/i.test(dur) ? src.match(new RegExp(`\\b${dur}\\s*=\\s*([\\d.]+)\\s*(?:[,;\\n]|//)`))?.[1] : dur, format = body.match(/\bformat\s*:\s*['"]([^'"]+)/)?.[1]
-      return [{ name, title, about, duration: duration ? Number(duration) : undefined, format, mtime, ...learned.get(name) }]
+      return [{ name, title, about, duration: duration ? Number(duration) : undefined, format, ...(/\bexport default sequence\(/.test(src) ? { film: true } : {}), mtime, ...learned.get(name) }]
     } catch { return [] }
   }).sort((a, b) => b.mtime - a.mtime)
 }
@@ -200,7 +202,9 @@ export async function serve(o: { port?: number; scene?: string }) {
       case 'GET poster': { const p = posters().get(String(arg)); if (!p) throw new Http(404, 'no picture yet'); return sendFile(req, res, p.path) }
       case 'POST trash': { const p = scenePath((await body(req)).name); if (!fs.existsSync(p)) throw new Http(404, 'the project is gone'); discard(p); changed(p); return { ok: true } }
       case 'POST folder': spawn(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open', [HOME], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); return { ok: true }
-      case 'POST rename': { const b = await body(req), a = scenePath(b.from), p = scenePath(b.to); if (!fs.existsSync(a)) throw new Http(404, `no scene "${b.from}"`); if (fs.existsSync(p)) throw new Http(409, `"${b.to}" already exists`); fs.renameSync(a, p); return { ok: true } }
+      case 'POST rename': { const b = await body(req), a = scenePath(b.from), p = scenePath(b.to); if (!fs.existsSync(a)) throw new Http(404, `no scene "${b.from}"`); if (fs.existsSync(p)) throw new Http(409, `"${b.to}" already exists`); return { films: rename(b.from, b.to) } }
+      case 'POST montage': { const b = await body(req), M = await import('./montage.ts'); if (typeof b.source !== 'string') throw new Http(400, 'source missing'); const source = b.op ? M.edit(b.source, b.op, n => n !== b.name && fs.existsSync(scenePath(n))) : b.source; return { source, ...M.read(source) } }
+      case 'POST film': { const b = await body(req), p = scenePath(b.name), M = await import('./montage.ts'); if (fs.existsSync(p)) throw new Http(409, `"${b.name}" already exists`); fs.writeFileSync(p, M.film(b.scenes, {}, n => fs.existsSync(scenePath(n))), { flag: 'wx' }); return { ok: true } }
       case 'POST meta': { const b = await body(req); if (fs.existsSync(scenePath(b.name))) { learned.set(b.name, { title: b.title, duration: b.duration, format: b.format }); push('scenes', listScenes()) } return { ok: true } }
       case 'GET diagnose': { // why did import() fail? the browser is not told, the transformer knows
         const p = scenePath(arg), src = fs.readFileSync(p, 'utf8'), bad = parseSync(p, src).errors[0]
@@ -212,6 +216,12 @@ export async function serve(o: { port?: number; scene?: string }) {
         try { await vite.environments.client.transformRequest(`/@fs${p}?n=d${Date.now()}`); return { ok: true } } catch (e: any) { return { ok: false, message: String(e.message).replaceAll(HOME + '/', '').replaceAll(ROOT + '/', '').replace(/\x1b\[[0-9;]*m/g, ''), line: e.loc?.line, column: e.loc?.column } }
       }
       case 'GET audio': { const f = url.searchParams.get('file') ?? ''; if (!(MIME[extOf(f)] ?? '').startsWith('audio/') && !['mp4', 'mov'].includes(extOf(f))) throw new Http(400, 'not an audio file'); return sendFile(req, res, soundFile(f, SCENES)) }
+      case 'GET cache': { if (!Cache.KEY.test(arg)) throw new Http(400, 'not a key'); const p = Cache.enabled() && Cache.find(arg); if (p) return sendFile(req, res, p); res.writeHead(204); res.end(); return }
+      case 'PUT cache': {
+        if (!Cache.KEY.test(arg)) throw new Http(400, 'not a key'); if (req.headers['content-type'] !== 'application/octet-stream') throw new Http(415, 'expected bytes')
+        if (!Cache.enabled()) { req.resume(); return { ok: false } }
+        const r = Cache.room(arg); try { await pipeline(req, fs.createWriteStream(r.tmp)); r.keep() } catch (e) { r.drop(); throw e } return { ok: true }
+      }
       case 'GET out': return sendFile(req, res, inside(OUT, arg), url.searchParams.has('download'))
       case 'POST reveal': { const p = inside(OUT, (await body(req)).file); if (!fs.existsSync(p)) throw new Http(404, 'file is gone'); const [c, a] = process.platform === 'darwin' ? ['open', ['-R', p]] : process.platform === 'win32' ? ['explorer', [`/select,${p}`]] : ['xdg-open', [OUT]]; spawn(c as string, a as string[], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); return { ok: true } }
       case 'POST render': return queue.add(await body(req))
@@ -233,7 +243,7 @@ export async function serve(o: { port?: number; scene?: string }) {
       vite.middlewares(req, res, () => { res.writeHead(404); res.end() })
     } catch (e: any) {
       if (res.headersSent) return void res.destroy()
-      res.writeHead(e.status ?? 500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: e.message }))
+      res.writeHead(e.status ?? (e instanceof MoonError ? 400 : 500), { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: e.message }))
     }
   })
   for (let tries = 0; ; tries++) {

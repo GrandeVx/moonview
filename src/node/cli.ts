@@ -4,6 +4,7 @@ import fs, { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:f
 import { spawn, spawnSync } from 'node:child_process'
 import { ROOT } from './root.ts'
 import * as H from './home.ts'
+import * as Cache from './cache.ts'
 import { MoonError } from '../core/index.ts'
 
 const HELP = `moon — mathematics in, moving light out
@@ -22,6 +23,12 @@ scenes
   moon posters [scene…]                  a picture of every project, and one sheet with them all (--force redoes)
   moon info   <scene> [-t 2]             length, params and their values, layers, cuts, sound
 
+a film from several scenes (transitions: moon docs sequence)
+  moon new    <film> --shots a,b,c [--trans light:.8] [--dur 4]
+  moon cut    <film>                     its shots: number, time, scene, length, transition
+  moon cut    <film> add <scene…> [--at 2] · set <n> · split <seconds> · move <n> <to> · rm <n>
+                                         add and set take --dur 4 --from 1.5 --trans iris:.6
+
 look
   moon still  <scene> [-t 2.5]           one frame
   moon sheet  <scene> [-n 12] [--from a --to b]   contact sheet, with exposure stats per frame
@@ -37,6 +44,7 @@ films
 program
   moon docs   [topic]                    the API, by topic
   moon config [key] [value|default]      ${Object.keys(H.SETTINGS).join(' · ')}
+  moon cache  [clear]                    solved diffusions kept on disk, so that they open at once
   moon init   <dir>                      another instance; use it with --home <dir> or MOON_HOME
   moon install · moon uninstall · moon doctor
 
@@ -47,7 +55,7 @@ program
 `
 const str = (short?: string) => ({ type: 'string' as const, ...(short ? { short } : {}) }), bool = (short?: string) => ({ type: 'boolean' as const, ...(short ? { short } : {}) })
 const parse = () => parseArgs({ allowPositionals: true, allowNegative: true, options: {
-  t: str('t'), n: str('n'), out: str('o'), from: str(), to: str(), format: str('f'), scale: str('s'), quality: str('q'), fps: str(), crf: str(), mbps: str(), cols: str(), port: str('p'), ext: str(), template: str(), home: str(), solo: str(), audio: str(), duration: str(), set: { type: 'string', multiple: true },
+  t: str('t'), n: str('n'), out: str('o'), from: str(), to: str(), format: str('f'), scale: str('s'), quality: str('q'), fps: str(), crf: str(), mbps: str(), cols: str(), port: str('p'), ext: str(), template: str(), shots: str(), trans: str(), dur: str(), at: str(), home: str(), solo: str(), audio: str(), duration: str(), set: { type: 'string', multiple: true },
   detach: bool('d'), open: bool(), play: bool(), pause: bool(), reveal: bool(), force: bool(), json: bool(), help: bool('h'), version: bool(),
 } })
 let parsed: ReturnType<typeof parse>
@@ -55,7 +63,7 @@ try { parsed = parse() } catch (e) { console.error(`${(e as Error).message.split
 const { values: v, positionals: [cmd = process.stdout.isTTY && !parsed.values.help && !parsed.values.version ? 'ui' : 'help', file, ...rest] } = parsed
 if (v.home) process.env.MOON_HOME = path.resolve(v.home.replace(/^~(?=\/)/, process.env.HOME ?? '~'))
 const num = (x: string | undefined, name = 'value') => { if (x === undefined) return; const n = Number(x); if (!Number.isFinite(n) || x.trim() === '') throw new MoonError(`${name}: "${x}" is not a number`); return n }
-const N = (k: 't' | 'n' | 'from' | 'to' | 'scale' | 'quality' | 'fps' | 'crf' | 'mbps' | 'cols' | 'port' | 'duration') => num(v[k], k.length > 1 ? `--${k}` : `-${k}`)
+const N = (k: 't' | 'n' | 'from' | 'to' | 'scale' | 'quality' | 'fps' | 'crf' | 'mbps' | 'cols' | 'port' | 'duration' | 'dur' | 'at') => num(v[k], k.length > 1 ? `--${k}` : `-${k}`)
 const say = (o: any, human: string) => console.log(v.json ? JSON.stringify(o) : human)
 const row = (s: any) => `${String(s.t).padStart(7)}s  mean ${s.mean.toFixed(3)}  p99 ${s.p99.toFixed(2)}  black ${(s.black * 100).toFixed(0).padStart(3)}%  white ${(s.white * 100).toFixed(1).padStart(4)}%`
 const table = (rows: string[][]) => { const w = rows[0]?.map((_, i) => Math.max(...rows.map(r => r[i].length))) ?? []; return rows.map(r => r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(w[i]))).join('  ')).join('\n') }
@@ -94,6 +102,10 @@ const simple: Record<string, () => Promise<any> | any> = {
     H.ensure(); if (rest[0] !== undefined) H.setConfig(file!, rest[0]); else if (file && !(file in H.SETTINGS)) throw new MoonError(`no setting "${file}" — ${Object.keys(H.SETTINGS).join(', ')}`)
     const c = H.config(); say(c, table(Object.entries(H.SETTINGS).filter(([k]) => !file || k === file).map(([k, d]) => [k, c[k] ?? '-', d])))
   },
+  cache() {
+    H.ensure(); if (file && file !== 'clear') throw new MoonError('moon cache shows it, moon cache clear empties it')
+    const u = file ? Cache.clear() : Cache.usage(); say({ ...u, ...(file ? { cleared: true } : {}) }, file ? `freed ${mb(u.bytes)}` : `${u.files} files   ${mb(u.bytes)} of ${mb(u.limit)}\n${u.path}`)
+  },
   async ui() {
     H.ensure(); const scene = file && path.basename(own(file), '.js'), at = scene ? `#${encodeURIComponent(scene)}` : '', browse = v.open ?? (!!process.stdout.isTTY && !v.json)
     const greet = (url: string, more = '') => say({ url: url + at, home: H.home() }, `moonview  ${url}${at}\n          ${H.home()}${more}`), running = await H.studio()
@@ -129,16 +141,33 @@ const simple: Record<string, () => Promise<any> | any> = {
   list() { const d = H.ensure(), l = names().map(name => ({ name, about: about(path.join(d.scenes, `${name}.js`)), path: path.join(d.scenes, `${name}.js`) })); say(l, l.length ? table(l.map(s => [s.name, s.about])) : 'no scenes yet: moon new <name>') },
   async templates() { const { TEMPLATES } = await import('../ui/templates.ts'), l = [...Object.entries(TEMPLATES).map(([name, t]) => ({ name, about: t.note })), ...H.gallery().map(name => ({ name, about: about(path.join(ROOT, 'scenes', `${name}.js`)) }))]; say(l, table(l.map(s => [s.name, s.about]))) },
   async new() {
-    H.ensure(); const p = free(need(file, 'which name?')), k = v.template, { TEMPLATES } = await import('../ui/templates.ts')
+    H.ensure(); const p = free(need(file, 'which name?')), k = v.template
+    if (v.shots) { const M = await import('./montage.ts'); return save(p, M.film(v.shots.split(',').map(s => path.basename(s.trim(), '.js')), { dur: N('dur'), from: N('from'), trans: v.trans ? M.transition(v.trans) : undefined }, n => names().includes(n))) }
+    const { TEMPLATES } = await import('../ui/templates.ts')
     if (k && !TEMPLATES[k] && !H.gallery().includes(k)) throw new MoonError(`no template "${k}" — ${[...Object.keys(TEMPLATES), ...H.gallery()].join(', ')}`)
     writeFileSync(p, !k ? readFileSync(path.join(ROOT, 'docs/template.js'), 'utf8') : TEMPLATES[k]?.source ?? readFileSync(path.join(ROOT, 'scenes', `${k}.js`), 'utf8')); say({ out: p }, p)
   },
   cp() { H.ensure(); const a = own(need(file, 'which scene?')), b = free(need(rest[0], 'to which name?')); fs.copyFileSync(a, b); say({ out: b }, b) },
-  mv() { H.ensure(); const a = own(need(file, 'which scene?')), b = free(need(rest[0], 'to which name?')); fs.renameSync(a, b); say({ out: b }, b) },
+  mv() { H.ensure(); const a = own(need(file, 'which scene?')), b = free(need(rest[0], 'to which name?')), films = H.rename(path.basename(a, '.js'), path.basename(b, '.js')); say({ out: b, films }, `${b}${films.length ? `\nupdated in ${films.join(', ')}` : ''}`) },
   rm() {
     const d = H.ensure(); need(file, 'what?')
     const all = [file!, ...rest].map(n => { if (!H.MEDIA.test(n)) return own(n); if (path.basename(n) !== n || !existsSync(path.join(d.out, n))) throw new MoonError(`no film "${n}" in ${d.out}`); return path.join(d.out, n) }) // all must exist before any goes
-    for (const p of all) say({ removed: p, to: H.discard(p) }, `${path.basename(p)} → trash`)
+    for (const p of all) { const films = p.endsWith('.js') ? H.usedBy(path.basename(p, '.js')) : []; say({ removed: p, to: H.discard(p), films }, `${path.basename(p)} → trash${films.length ? `   still a shot of ${films.join(', ')}` : ''}`) }
+  },
+  async cut() {
+    H.ensure(); const p = own(need(file, 'which film?')), M = await import('./montage.ts'), [verb, ...a] = rest, src = readFileSync(p, 'utf8')
+    if (!verb) { M.read(src); return shotsOf(p) }
+    const nth = (x: string | undefined, what = 'which shot?') => { const n = num(need(x, what), 'shot')!; return n - 1 }, opts = () => ({ dur: N('dur'), from: N('from'), trans: v.trans ? M.transition(v.trans) : undefined })
+    let op: import('./montage.ts').Op
+    if (verb === 'add') { need(a[0], 'add which scene?'); op = { op: 'add', scenes: a.map(s => path.basename(s, '.js')), at: v.at === undefined ? undefined : N('at')! - 1, ...opts() } }
+    else if (verb === 'set') { if (v.dur === undefined && v.from === undefined && !v.trans) throw new MoonError('set what? --dur 4, --from 1.5, --trans iris:.6'); op = { op: 'set', i: nth(a[0]), ...opts() } }
+    else if (verb === 'move') op = { op: 'move', i: nth(a[0]), to: nth(a[1], 'to which place?') }
+    else if (verb === 'rm') op = { op: 'remove', i: nth(a[0]) }
+    else if (verb === 'split') {
+      const t = num(need(a[0], 'at which second of the film?'), 'split')!, { timeline } = await import('../core/index.ts'), def = (await (await import('./host.ts')).loadScene(p)).def, tl = timeline(def.shots), i = tl.findLastIndex(s => t >= s.start)
+      if (i < 0 || t > tl[i].end) throw new MoonError(`${t}s is outside the film (${def.duration}s)`); op = { op: 'split', i, t: t - tl[i].start, now: { dur: tl[i].end - tl[i].start, from: tl[i].from } }
+    } else throw new MoonError(`moon cut: "${verb}"? add, set, split, move, rm`)
+    return save(p, M.edit(src, op, n => n !== path.basename(p, '.js') && names().includes(n)))
   },
   cat() { H.ensure(); process.stdout.write(readFileSync(H.sceneFile(need(file, 'which scene?')), 'utf8')) },
   path() { const d = H.ensure(), p = file ? H.sceneFile(file) : d.home; say({ path: p }, p) },
@@ -147,6 +176,17 @@ const simple: Record<string, () => Promise<any> | any> = {
   open() { const d = H.ensure(); if (!file) { system(d.home); return say({ path: d.home }, d.home) } const o = H.outputOf(file); if (!o) throw new MoonError(`nothing rendered for "${file}": moon render ${file}`); system(o.path, v.reveal); say({ path: o.path }, o.path) },
 }
 const names = () => readdirSync(H.dirs().scenes).filter(f => /^[^_.].*\.js$/.test(f)).map(f => f.slice(0, -3)).sort()
+/** the shots of a film, as they play */
+async function shotsOf(p: string) {
+  const { loadScene } = await import('./host.ts'), { timeline } = await import('../core/index.ts'), M = await import('./montage.ts'), { def, source } = await loadScene(p), text = M.read(source).shots
+  const shots = timeline(def.shots).map((s, i) => ({ n: i + 1, start: s.start, dur: s.end - s.start, from: s.from, scene: text[i]?.label, of: def.shots[i].scene.duration, trans: s.over ? { kind: def.shots[i].trans.kind, dur: s.over } : null })), f = (x: number) => String(+x.toFixed(2))
+  say({ path: p, duration: def.duration, shots }, `${table(shots.map(s => [String(s.n).padStart(3), `${f(s.start)}s`, s.scene ?? '', `${f(s.dur)}s`, `from ${f(s.from)} of ${f(s.of)}`, s.trans ? `${s.trans.kind.length > 12 ? 'custom' : s.trans.kind} ${f(s.trans.dur)}` : 'cut']))}\n${f(def.duration)}s   ${p}`)
+}
+/** write a film, but never leave one that no longer loads */
+async function save(p: string, text: string) {
+  const before = existsSync(p) ? readFileSync(p, 'utf8') : null; writeFileSync(p, text)
+  try { await shotsOf(p) } catch (e) { if (before === null) fs.rmSync(p); else writeFileSync(p, before); throw e }
+}
 const picture = ['still', 'sheet', 'strip', 'render', 'check', 'info', 'listen', 'posters']
 
 /** a look at every project: refresh the pictures that are older than their scene, then lay them on one sheet */

@@ -15,6 +15,8 @@ export interface Host {
   /** copy a canvas into an rgba8unorm texture, premultiplied */
   uploadCanvas(canvas: any, tex: GPUTexture): void
   decodeAudio(file: string): Promise<{ sr: number; L: Float32Array; R: Float32Array }>
+  /** optional memory for long computations. The key identifies the content, so nothing ever has to be invalidated; get answers null when it does not know */
+  cache?: { get(key: string): Promise<ArrayBuffer | null>; put(key: string, data: ArrayBuffer): Promise<void> | void }
 }
 export interface EngineOpts { W: number; H: number; quality?: number; source?: string; fps?: number; /** ready-made soundtrack: skips building def.audio (used by sequences) */ audio?: AudioTrack }
 
@@ -24,6 +26,7 @@ export class Ctx {
   quality: number; seed: number
   /** seconds per simulation step, and how long the shutter of the current frame stays open */ simDt = 1 / 60; shutter = 0
   data = new DataSink()
+  /** what the uniforms hold, as last written */ now = { globals: new Float32Array(0), params: new Float32Array(0) }
   enc!: GPUCommandEncoder
   audio!: AudioTrack
   private named = new Map<string, GPUTexture>()
@@ -204,7 +207,7 @@ export class Engine implements Renderer {
     this.ctx.gpu.write(this.G, u)
     const p = new Float32Array(512)
     this.names.forEach((k, i) => { p.set([a.P[k]].flat().map(Number), i * 8); p.set([b.P[k]].flat().map(Number), i * 8 + 4) })
-    this.ctx.gpu.write(this.PB, p)
+    this.ctx.gpu.write(this.PB, p); this.ctx.now = { globals: u, params: p }
   }
 
   /** Render the instant t into `out`. Any order; stateful scenes re-simulate when going backwards. */

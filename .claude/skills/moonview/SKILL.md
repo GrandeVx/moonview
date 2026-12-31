@@ -11,5 +11,6 @@ You make films by writing `<instance>/scenes/<name>.js` and running `moon` (if i
 5. Test the other format (`--format 16:9`). For sound: `moon listen <name> -t 2`.
 6. `moon render <name> -f 9:16,16:9` → `out/<name>.mp4`, `out/<name>-16x9.mp4`.
 
+Longer films: make each world its own scene, then `moon new <film> --shots a,b,c` and `moon cut <film> …` (`moon docs sequence`); join shots where their shapes and positions match, and look at each transition with `moon sheet <film> --from --to`.
 If the user has the studio open (`moon ui`), saving the file updates their picture live; `moon show <name> -t 3` takes them to a moment.
 Extending the engine: `docs/INTERNALS.md`.

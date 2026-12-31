@@ -32,6 +32,11 @@ export async function browserHost(onError: (m: string) => void, onLost: (m: stri
       }
       return p
     },
+    // the server keeps it, so what the terminal has solved opens at once here, and the other way round
+    cache: {
+      async get(key) { try { const r = await fetch(api.cache(key)); return r.status === 200 ? await r.arrayBuffer() : null } catch { return null } },
+      put(key, data) { void fetch(api.cache(key), { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: data }).catch(() => {}) },
+    },
   }
 }
 
