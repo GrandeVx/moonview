@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ES2024", "module": "ESNext", "moduleResolution": "bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"], "types": ["node", "@webgpu/types"],
+    "strict": true, "noImplicitAny": false, "noEmit": true, "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true, "verbatimModuleSyntax": true, "skipLibCheck": true,
+    "allowJs": false, "paths": { "moonview": ["./src/core/index.ts"] }
+  },
+  "include": ["src"]
+}
