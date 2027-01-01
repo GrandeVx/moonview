@@ -51,15 +51,17 @@ export function sceneFile(name: string): string {
 export function soundFile(file: string, base: string): string { const p = path.resolve(base, untilde(file)), q = path.join(dirs().sounds, file); return !isFile(p) && isFile(q) ? q : p }
 export const validName = (n: string) => { const s = n?.replace(/\.js$/, ''); if (!s || !/^[a-z0-9][\w-]*$/i.test(s)) throw new MoonError(`"${n ?? ''}" is not a scene name: letters, digits, - and _`); return s }
 export const MEDIA = /\.(mp4|mov|gif|png)$/i
+/** what was rendered, newest first; folders made by hand inside `out/` count too (one level, but not packs): `file` is then `folder/name` */
 export function outputs() {
-  const { out } = dirs(); if (!fs.existsSync(out)) return []
-  return fs.readdirSync(out).filter(f => MEDIA.test(f) && !f.startsWith('.')).map(f => { const s = fs.statSync(path.join(out, f)); return { file: f, path: path.join(out, f), size: s.size, mtime: s.mtimeMs } }).sort((a, b) => b.mtime - a.mtime)
+  const { out } = dirs(), of = (d: string) => { try { return fs.readdirSync(path.join(out, d), { withFileTypes: true }).filter(e => !e.name.startsWith('.')) } catch { return [] } }, top = of('')
+  const folders = top.filter(e => e.isDirectory() && !fs.existsSync(path.join(out, e.name, 'index.html'))).map(e => e.name)
+  return ['', ...folders].flatMap(d => (d ? of(d) : top).filter(e => e.isFile() && MEDIA.test(e.name)).flatMap(e => { const file = d ? `${d}/${e.name}` : e.name, p = path.join(out, file); try { const s = fs.statSync(p); return [{ file, path: p, size: s.size, mtime: s.mtimeMs }] } catch { return [] } })).sort((a, b) => b.mtime - a.mtime)
 }
 /** a rendered file by exact name, or the newest film (else still) of a scene */
 export function outputOf(name: string) {
-  const all = outputs(), exact = all.find(o => o.file === name); if (exact) return exact
+  const all = outputs(), base = (o: { file: string }) => path.basename(o.file), exact = all.find(o => o.file === name) ?? all.find(o => base(o) === name); if (exact) return exact
   const others = fs.readdirSync(dirs().scenes).map(f => f.replace(/\.js$/, '')).filter(s => s.startsWith(`${name}-`))
-  const mine = all.filter(o => (o.file.startsWith(`${name}.`) || o.file.startsWith(`${name}-`)) && !others.some(s => o.file.startsWith(s)))
+  const mine = all.filter(o => (base(o).startsWith(`${name}.`) || base(o).startsWith(`${name}-`)) && !others.some(s => base(o).startsWith(s)))
   return mine.find(o => !/\.png$/i.test(o.file)) ?? mine[0]
 }
 /** pictures of the projects made by `moon posters`, by scene name; one older than its scene is out of date */

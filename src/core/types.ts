@@ -2,6 +2,7 @@ import type { Sig } from './signal.ts'
 import type { AudioTrack } from './audio/types.ts'
 import type { AudioSpec } from './audio/index.ts'
 import type { Hud } from './hud.ts'
+import type { Blob, BlobsOpts } from './blobs.ts'
 
 export type Vec3 = [number, number, number]
 export type RGB = [number, number, number]
@@ -29,6 +30,7 @@ export interface Frame {
   project(p: number[]): [number, number, number]
   /** screen bounding boxes of layers declared with `track: true`, in px: [x0,y0,x1,y1] */
   boxes: Record<string, [number, number, number, number]>
+  /** what `blobs` of the scene follows in the picture of this frame, largest first */ blobs: Blob[]
   /** hard cuts of the scene, seconds */ cuts: number[]
   /** scene source text (for code panels) */ source: string
   /** region of the frame the camera is centred on (fractions x,y,w,h) */ stage: [number, number, number, number]
@@ -66,6 +68,7 @@ export interface Look {
 export interface LayerBase {
   name?: string
   opacity?: Sig
+  /** computed but not shown: for others to read by `name` (`inputs`, `flashlight({ by, inside })`) */ hidden?: boolean
   /** visible only within [start, end] seconds, with soft edges of `fade` seconds */
   when?: [number, number]; fade?: number | [number, number]
   /** how it lands on layers below. Default 'add' for light, 'over' for solids/fields with alpha */
@@ -73,7 +76,7 @@ export interface LayerBase {
   /** effects applied to this layer only */
   post?: PostDef[]
 }
-export interface LayerDef extends LayerBase { kind: string; /** seconds of preroll its inner effects need */ memory?: number; create(ctx: any): Promise<LayerRT> }
+export interface LayerDef extends LayerBase { kind: string; /** seconds of preroll its inner effects need, or how much at a given instant */ memory?: number | ((t: number) => number); create(ctx: any): Promise<LayerRT> }
 export interface LayerRT {
   /** advance stateful simulation by one fixed step (globals already bound to that instant) */
   step?(enc: GPUCommandEncoder, f: Frame): void
@@ -86,7 +89,7 @@ export interface LayerRT {
   dispose?(): void
 }
 /** space 'hdr': scene-linear light, before the look. 'display': 0..1 after the look, before HUD. 'final': after HUD. */
-export interface PostDef { kind: string; space: 'hdr' | 'display' | 'final'; memory?: number; create(ctx: any): Promise<PostRT> }
+export interface PostDef { kind: string; space: 'hdr' | 'display' | 'final'; /** seconds of history it needs before a still, or how much at a given instant */ memory?: number | ((t: number) => number); create(ctx: any): Promise<PostRT> }
 export interface PostRT {
   render(enc: GPUCommandEncoder, f: Frame, src: GPUTexture, dst: GPUTexture): void
   reset?(): void
@@ -112,6 +115,7 @@ export interface SceneDef {
   look?: Look
   layers: LayerDef[]
   post?: PostDef[]
+  /** look at the finished picture and follow the spots in it: they arrive in `f.blobs`, `h.blobs()` draws them */ blobs?: BlobsOpts
   hud?: (h: Hud, f: Frame) => void
   /** hard cuts, seconds: motion blur never crosses them */
   cuts?: number[]

@@ -71,11 +71,11 @@ export function photo(media: Media, o: PictureFormOpts = {}): Form {
   const wt = o.filter === undefined ? FILTERS.none : typeof o.filter === 'string' ? FILTERS[o.filter] : o.filter, [b0, b1] = o.levels ?? [0, 1], bw = o.bw ?? 0; if (!wt) throw new MoonError(`filter: ${Object.keys(FILTERS).join(', ')}`)
   const side = (p: Pixels | undefined, i: number, j: number, wide: boolean) => { if (!p) return -1; const X = Math.min(p.width - 1.001, Math.max(0, (i + 0.5) / w * p.width - 0.5)), Y = Math.min(p.height - 1.001, Math.max(0, (j + 0.5) / h * p.height - 0.5)), a = X | 0, b = Y | 0, u = X - a, v = Y - b, g = (x: number, y: number) => { const k = (Math.min(p.height - 1, y) * p.width + Math.min(p.width - 1, x)) * 4; return wide ? (p.data[k] * 256 + p.data[k + 1]) / 65535 : p.data[k] / 255 }; return (g(a, b) * (1 - u) + g(a + 1, b) * u) * (1 - v) + (g(a, b + 1) * (1 - u) + g(a + 1, b + 1) * u) * v }
   // one vec4 per cell: packed colour, depth, share of the row's light up to here, light; then one per row: share of all the light up to here
-  const fill = (p: Pixels) => {
+  const fill = (p: Pixels, cut = m.cut) => {
     const d = new Float32Array((w * h + h) * 4), rows = new Float64Array(h); let all = 0
     for (let j = 0; j < h; j++) { let row = 0; const y0 = Math.floor(j / h * p.height), y1 = Math.max(y0 + 1, Math.floor((j + 1) / h * p.height)); for (let i = 0; i < w; i++) {
       const x0 = Math.floor(i / w * p.width), x1 = Math.max(x0 + 1, Math.floor((i + 1) / w * p.width)); let r = 0, g = 0, b = 0; for (let y = y0; y < y1; y++) for (let X = x0; X < x1; X++) { const k = (y * p.width + X) * 4; r += p.data[k]; g += p.data[k + 1]; b += p.data[k + 2] }
-      const q = 1 / ((y1 - y0) * (x1 - x0) * 255), l0 = Math.max(0, r * q * wt[0] + g * q * wt[1] + b * q * wt[2]), T = (v: number) => Math.min(0.997, Math.max(0, (v + (l0 - v) * bw - b0) / Math.max(1e-3, b1 - b0))), R = T(r * q), G = T(g * q), B = T(b * q), Y = 0.299 * R + 0.587 * G + 0.114 * B, mask = o.cut ? side(m.cut, i, j, false) : 1
+      const q = 1 / ((y1 - y0) * (x1 - x0) * 255), l0 = Math.max(0, r * q * wt[0] + g * q * wt[1] + b * q * wt[2]), T = (v: number) => Math.min(0.997, Math.max(0, (v + (l0 - v) * bw - b0) / Math.max(1e-3, b1 - b0))), R = T(r * q), G = T(g * q), B = T(b * q), Y = 0.299 * R + 0.587 * G + 0.114 * B, mask = o.cut ? side(cut, i, j, false) : 1
       const [Lr, Lg, Lb] = [R, G, B].map(v => -Math.log(1 - v)), lum = (0.299 * Lr + 0.587 * Lg + 0.114 * Lb) * mask, top = Math.max(Lr, Lg, Lb, 1e-4), dep = side(m.depth, i, j, true); row += lum
       d.set([Math.round(Lr / top * 255) * 65536 + Math.round(Lg / top * 255) * 256 + Math.round(Lb / top * 255), dep < 0 ? Y : dep, row, lum], (j * w + i) * 4)
     } if (row > 0) for (let i = 0; i < w; i++) d[(j * w + i) * 4 + 2] /= row; all += row; rows[j] = all }
@@ -91,7 +91,7 @@ export function photo(media: Media, o: PictureFormOpts = {}): Form {
   let lm=max(dot(col,vec3f(.299,.587,.114)),.02); col/=lm; w=${light ? `DATA[D0+${N}u].y` : 'd.w'}*S*S*${x(m.aspect / 4)}*${x(o.lum ?? 1)};`, { n: o.n ?? 2.4e6, data: first, label: 'photo' })
   if (m.kind !== 'video') return f
   const live = new WeakSet<object>() // registered once per scene, however many times the form is used
-  return { ...f, emit(g) { const nm = f.emit(g); if (!live.has(g.dataSink)) { live.add(g.dataSink); let had = 0; g.dataSink.live.push({ offset: g.dataSink.add(first), async update(fr) { const n = m.at((o.from ?? 0) + fr.t * (o.speed ?? 1)); if (n === had) return null; had = n; return fill(await m.frame(n)) } }) } return nm } }
+  return { ...f, emit(g) { const nm = f.emit(g); if (!live.has(g.dataSink)) { live.add(g.dataSink); let had = 0; g.dataSink.live.push({ offset: g.dataSink.add(first), async update(fr) { const n = m.at((o.from ?? 0) + fr.t * (o.speed ?? 1)); if (n === had) return null; had = n; return fill(await m.frame(n), o.cut && m.cutAt ? await m.cutAt(n) : m.cut) } }) } return nm } }
 }
 
 /**

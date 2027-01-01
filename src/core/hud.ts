@@ -7,6 +7,8 @@ import { clamp, lerp, smooth, easing } from './signal.ts'
 import { parse, type Row, type TokKind } from './hud/source.ts'
 import { sample, range, activity, envelope, eventsOf, eventText, after, stack, scatter, once, fix, type Curve } from './hud/data.ts'
 import { stageOf, kindOf, solve, auto, type Rect, type SplitKind } from './hud/layout.ts'
+import { math, plot, type MathOpts, type PlotOpts } from './hud/math.ts'
+import type { Blob } from './blobs.ts'
 import * as presets from './hud/presets.ts'
 export { split, type Rect, type SplitKind } from './hud/layout.ts'
 export type { Curve } from './hud/data.ts'
@@ -173,6 +175,13 @@ export class Hud {
   }
   /** block cursor */
   cursor(x: number, y: number, size = 24, alpha = 1) { this.rect(x, y - size * 0.76, size * 0.46, size * 0.98, alpha) }
+  /**
+   * A formula, printed: `h.math('r = a e^{b\\theta}', x, y, {size: 44})`. A small part of TeX: `^ _ {} \\frac \\sqrt \\sum \\int \\mat{a & b \\\\ c & d} \\vec \\hat`, Greek, `\\sin…`;
+   * `\\live{3.14}` a number of this frame on a plate, `\\on{k}{…}` lit by k, `\\text{…}`. In JS strings double the backslash or use String.raw. Returns its box.
+   */
+  math(tex: string, x: number, y: number, o: MathOpts = {}) { return math(this, tex, x, y, o) }
+  /** A function, or points [x, y, …], on two axes. Returns (x, y) → px. */
+  plot(x: number, y: number, w: number, h: number, f: ((x: number) => number) | ArrayLike<number>, o: PlotOpts = {}) { return plot(this, x, y, w, h, f, o) }
   /** Caption block, as in the opening of a mathematical film: title at 27px, smaller lines under it. `sub` may hold several lines. */
   equation(title: string, sub: string | string[] = [], x = 84, y = this.captionY, o: TextOpts = {}) {
     const size = o.size ?? 27; let yy = this.lines(title.split('\n'), x, y, { ...o, size, lead: size * 1.35 })
@@ -315,6 +324,28 @@ export class Hud {
     const draw = () => { for (const p of P) { if (o.fill !== false) this.rect(p.x - s / 2, p.y - s / 2, s, s, a); else this.frame(p.x - s / 2, p.y - s / 2, s, s, a) } }; if (o.color) this.withInk(o.color, this.bg, draw); else draw()
     const l = o.labels ?? 'both', t = o.text ?? 14; if (l) for (const p of P) if (p.id % (o.every ?? 1) === 0) this.text([l !== 'xy' && String(p.id).padStart(2, '0'), l !== 'id' && `${p.x.toFixed(0)},${p.y.toFixed(0)}`].filter(Boolean).join('  '), p.x + s / 2 + 5, p.y + t * 0.35, { size: t, alpha: a * 0.85, halo: 0.5 })
     return P
+  }
+  /**
+   * Blob tracking as it looks: a box on every blob, its data, lines between neighbours, the path it came by. Give it `f.blobs` (scene option `blobs`) or `seen.on(f, shot)` (`blobsOf`).
+   * `box` 'frame' (default) | 'corners' | 'circle' | 'cross' | false · `label` 'id' | 'xy' (default) | 'size' | 'area' | false or a function of the blob · `links` lines per blob to the nearest ones (1), `near` longest, design px (600), `curve` them 0..1 · `trail` (true) · `pad` around the box (6) · `text` size of the type (16) · `chip` inverted labels · `color` css colour, or 'own' = the colour of each blob.
+   */
+  blobs(list: Blob[] = this.f.blobs, o: { box?: 'frame' | 'corners' | 'circle' | 'cross' | false; label?: 'id' | 'xy' | 'size' | 'area' | false | ((b: Blob, i: number) => string); links?: number; near?: number; curve?: number; trail?: boolean; pad?: number; text?: number; chip?: boolean; color?: string; alpha?: number; width?: number } = {}) {
+    const a = o.alpha ?? 1, pad = o.pad ?? 6, size = o.text ?? 16, near = o.near ?? 600, done = new Set<string>(), W = o.width ?? 1.4, c = this.c
+    const each = (b: Blob, draw: () => void) => { const k = a * clamp(b.age / 0.12 + 0.35) * (b.live ? 1 : 0.4), col = o.color === 'own' ? `rgb(${b.color.map(v => Math.round(90 + v * 165)).join(',')})` : o.color, go = () => this.fade(k, draw); if (col) this.withInk(col, this.bg, go); else go() }
+    for (const p of list) for (const q of list.filter(q => q !== p && Math.hypot(q.x - p.x, q.y - p.y) < near).sort((u, v) => Math.hypot(u.x - p.x, u.y - p.y) - Math.hypot(v.x - p.x, v.y - p.y)).slice(0, o.links ?? 1)) {
+      const k = p.id < q.id ? `${p.id} ${q.id}` : `${q.id} ${p.id}`; if (done.has(k)) continue; done.add(k)
+      each(p, () => { if (!o.curve) { this.poly([p.x, p.y, q.x, q.y], TONE.mid, W); return } const s = o.curve * (p.id < q.id ? 0.35 : -0.35), mx = (p.x + q.x) / 2 - (q.y - p.y) * s, my = (p.y + q.y) / 2 + (q.x - p.x) * s, l: number[] = []; for (let i = 0; i <= 20; i++) { const u = i / 20, v = 1 - u; l.push(v * v * p.x + 2 * u * v * mx + u * u * q.x, v * v * p.y + 2 * u * v * my + u * u * q.y) } this.poly(l, TONE.mid, W) })
+    }
+    list.forEach((b, i) => each(b, () => {
+      const x = b.bx - pad, y = b.by - pad, w = b.w + pad * 2, h = b.h + pad * 2, kind = o.box ?? 'frame'
+      if (o.trail !== false && b.trail.length > 1) this.poly(b.trail.flat(), TONE.mid, W)
+      if (kind === 'frame') this.poly([x, y, x + w, y, x + w, y + h, x, y + h, x, y], 1, W); else if (kind === 'corners') this.box([x, y, x + w, y + h], { corners: true, label: false, alpha: 1 })
+      else if (kind === 'circle') { c.globalAlpha = clamp(this.alpha); c.strokeStyle = this.fg; c.lineWidth = Math.max(1, W) ; c.beginPath(); c.arc(b.x, b.y, Math.max(w, h) / 2, 0, 7); c.stroke() } else if (kind === 'cross') { const r = Math.min(26, Math.max(w, h) / 2); this.hair(b.x - r, b.y, b.x + r, b.y, 1, W); this.hair(b.x, b.y - r, b.x, b.y + r, 1, W) }
+      this.dot(b.x, b.y, 5)
+      const l = o.label ?? 'xy', s = typeof l === 'function' ? l(b, i) : l === 'id' ? String(b.id).padStart(3, '0') : l === 'xy' ? `x ${b.x.toFixed(0).padStart(4)}  y ${b.y.toFixed(0).padStart(4)}` : l === 'size' ? `${b.w.toFixed(0)}x${b.h.toFixed(0)}` : l === 'area' ? `${(b.area * 100).toFixed(2)}%` : ''
+      if (s) { const up = y - size * 0.5 > size, tx = clamp(x, 4, Math.max(4, this.W - this.width(s, size) - 8)), ty = up ? y - size * 0.45 : y + h + size * 1.05; if (o.chip) this.chip(s, tx + size * 0.22, ty, { size }); else this.text(s, tx, ty, { size, halo: 0.6 }) }
+    }))
+    return list
   }
   /** Mark a point: `[x,y,z]` is world space, `[x,y]` design px. Default label: its px coordinates. Returns [x,y] or null when behind the camera. */
   marker(p: Pt, o: MarkerOpts = {}): [number, number] | null {

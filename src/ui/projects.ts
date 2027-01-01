@@ -30,7 +30,7 @@ export class Projects {
     for (const c of this.grid.querySelectorAll<HTMLElement>('.project')) { const s = this.all.find(s => s.name === c.dataset.name); if (s) this.paint(c.querySelector('.poster')!, s) }
   }
   /** films of a scene, not those of a scene whose name merely starts the same */
-  private filmsOf(name: string) { const longer = this.all.filter(s => s.name.startsWith(`${name}-`)); return this.films.filter(f => (f.file.startsWith(`${name}.`) || f.file.startsWith(`${name}-`)) && !longer.some(s => f.file.startsWith(s.name))) }
+  private filmsOf(name: string) { const longer = this.all.filter(s => s.name.startsWith(`${name}-`)); const base = (f: Output) => f.file.split('/').pop()!; return this.films.filter(f => (base(f).startsWith(`${name}.`) || base(f).startsWith(`${name}-`)) && !longer.some(s => base(f).startsWith(s.name))) }
   private paint(box: HTMLElement, s: SceneInfo) {
     const p = this.posters[s.name], key = p?.error ? 'error' : p?.v ? String(p.v) : 'wait'; if (box.dataset.key === key) return; box.dataset.key = key
     fill(box, p?.v ? h('img' as string, { src: api.poster(s.name, p.v), alt: '', draggable: false }) : h('span' + (p?.error ? '.warm' : '.dimmer'), { title: p?.error ?? '' }, p?.error ? 'does not run' : '·'))
@@ -45,7 +45,7 @@ export class Projects {
       const box = h('div.poster'), films = this.filmsOf(s.name); let over = false; this.paint(box, s)
       const cell = h('div.project', { role: 'option', 'data-name': s.name, title: s.about ?? '', onclick: () => this.act.open(s.name),
         // a real movement, not the grid scrolling under a still pointer
-        onpointermove: () => { if (over) return; over = true; this.mark(s.name); const f = films.find(f => f.file === `${s.name}.mp4`) ?? films.find(f => f.file.endsWith('.mp4')); clearTimeout(this.hover); if (f) this.hover = setTimeout(() => this.preview(box, f.file), 350) },
+        onpointermove: () => { if (over) return; over = true; this.mark(s.name); const f = films.find(f => f.file.split('/').pop() === `${s.name}.mp4`) ?? films.find(f => f.file.endsWith('.mp4')); clearTimeout(this.hover); if (f) this.hover = setTimeout(() => this.preview(box, f.file), 350) },
         onpointerleave: () => { over = false; clearTimeout(this.hover); this.still(box) } }, box,
         h('div.what', null, h('span.name', null, s.name), h('span.dimmer', null, [films.length ? `${films.length} ${films.length === 1 ? 'film' : 'films'}` : '', s.duration ? span(s.duration) : ''].filter(Boolean).join('   '))),
         h('div.about', null, s.about ?? s.title ?? ''), h('div.acts', null, small('duplicate', () => this.act.duplicate(s.name)), small('rename', () => this.act.rename(s.name)), small('trash', () => this.act.trash(s.name))))

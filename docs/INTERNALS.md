@@ -30,11 +30,17 @@ Sizes in design px (short side = 1080) must be multiplied by `ctx.px`. Things mu
 depends on, shader text included, so nothing is ever invalidated (`keyOf` in `sim/diffuse.ts`). Fresh and remembered results must go through the same encoding, or a film would change the second time.
 
 ## Files from outside
-`media()` (`src/core/media.ts`) asks `globalThis.moonMedia` for bytes and for what is known about them, so it works at the top of a scene, before there is an engine. Two hosts: `src/node/media.ts`, and `src/ui/host.ts` through the server (`media-info`, `media`). A video arrives as numbered jpegs in one block: any frame, any order. What `moon look` finds (`src/node/look.ts`) is kept in `.look/` beside the file; depth is a png of two bytes, red·256 + green.
+`media()` (`src/core/media.ts`) asks `globalThis.moonMedia` for bytes and for what is known about them, so it works at the top of a scene, before there is an engine. Two hosts: `src/node/media.ts`, and `src/ui/host.ts` through the server (`media-info`, `media`). A video arrives as numbered jpegs in one block: any frame, any order. What `moon look` finds (`src/node/look.ts`) is kept in `.look/` beside the file; depth is a png of two bytes, red·256 + green. The cut-out is a grey png, for a video a pack of grey jpegs (`.cut.pack`) with its own rate and start: `cutAt(n)` matches them by time.
 `placed()` is the one place that decides where a picture lies: `picture`, `placeOf` and `forms.photo` must agree with it. Pictures are drawn through the inverse of the look (`ctx.look(f)`), so on screen they are themselves. `display` posts on a layer are wrapped the same way (`onLayer` in `post/kit.ts`).
 
 ## Cutting
 `src/node/montage.ts` edits the source of a film: it finds the shots in the syntax tree and rewrites only them. `moon cut` and the studio (`src/ui/montage.ts`) are two faces of its `edit(source, op)`.
+
+`src/node/pack.ts` + `pack.html`: `moon pack`, films with a page of their own (data and fonts written inside it, works from `file://`), zipped without compression.
+
+## Effects that remember
+A post or a layer that depends on the past declares `memory` (seconds, or a function of t): `still(t)` plays that much before drawing, so stills match films. Clocks inside must compare with the previous time *before* moving on (`post/mosh.ts`). `blobs.ts` is the only place where the frame comes back to the CPU between posts and HUD: a copy of `res` px, awaited, one frame at a time.
+Error diffusion (`dither`) is sequential by nature: it runs as a wavefront, each row two dots behind the one above, inside one workgroup of 256 rows.
 
 ## Colour pipeline
 layers → scene-linear HDR (`rgba16float`, premultiplied alpha) → `hdr` posts → look (exposure, curve, bg/fg, grain) → `display` posts → HUD → `final` posts → 8 bit + dither.

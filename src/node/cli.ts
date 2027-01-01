@@ -42,12 +42,16 @@ pictures, videos, 3D scans (moon docs media)
   moon media  add <file…> · rm <name…>   copy files in · to the Trash
   moon look   <name or file…>            finds faces and eyes, depth, the subject, corners; in a video faces and points that
                                          move. All on this computer. Draws what it found: look at that picture
+              --figure               cut out the people, in a video frame by frame · --within x0,y0,x1,y1 where they are
               --eyes x,y,x,y  --mark hand=x,y   by hand, as fractions of the picture · --no-depth --no-cut --spots 60
 
 films
   moon render <scene…> [-f 9:16,16:9] [--from --to] [--ext mp4|mov|gif] [--crf 17] [--mbps 32]
   moon films  [scene]                    what has been rendered
-  moon open   [film or scene] [--reveal] play it · without a name, the folder of the instance
+  moon pack   [scene… | title=a,b,c …]   a folder and a zip to look at films and judge them, without MoonView: open index.html
+                                         --title name  --size 720 (0 = as rendered)  -o folder  --open in the browser
+                                         --one: a single file, the films are inside the page (--size 480)
+  moon open   [film, scene or pack] [--reveal] play it · without a name, the folder of the instance
 
 program
   moon docs   [topic]                    the API, by topic
@@ -64,7 +68,7 @@ program
 const str = (short?: string) => ({ type: 'string' as const, ...(short ? { short } : {}) }), bool = (short?: string) => ({ type: 'boolean' as const, ...(short ? { short } : {}) })
 const parse = () => parseArgs({ allowPositionals: true, allowNegative: true, options: {
   t: str('t'), n: str('n'), out: str('o'), from: str(), to: str(), format: str('f'), scale: str('s'), quality: str('q'), fps: str(), crf: str(), mbps: str(), cols: str(), port: str('p'), ext: str(), template: str(), picture: str(), shots: str(), trans: str(), dur: str(), at: str(), home: str(), solo: str(), audio: str(), duration: str(), set: { type: 'string', multiple: true },
-  detach: bool('d'), open: bool(), play: bool(), pause: bool(), reveal: bool(), eyes: str(), mark: { type: 'string', multiple: true }, spots: str(), size: str(), depth: bool(), cut: bool(), force: bool(), json: bool(), help: bool('h'), version: bool(),
+  detach: bool('d'), open: bool(), play: bool(), pause: bool(), reveal: bool(), eyes: str(), mark: { type: 'string', multiple: true }, spots: str(), size: str(), depth: bool(), cut: bool(), figure: bool(), within: str(), title: str(), one: bool(), force: bool(), json: bool(), help: bool('h'), version: bool(),
 } })
 let parsed: ReturnType<typeof parse>
 try { parsed = parse() } catch (e) { console.error(`${(e as Error).message.split('. ')[0]}\n\n${HELP}`); process.exit(1) }
@@ -160,7 +164,7 @@ const simple: Record<string, () => Promise<any> | any> = {
   mv() { H.ensure(); const a = own(need(file, 'which scene?')), b = free(need(rest[0], 'to which name?')), films = H.rename(path.basename(a, '.js'), path.basename(b, '.js')); say({ out: b, films }, `${b}${films.length ? `\nupdated in ${films.join(', ')}` : ''}`) },
   rm() {
     const d = H.ensure(); need(file, 'what?')
-    const all = [file!, ...rest].map(n => { if (!H.MEDIA.test(n)) return own(n); if (path.basename(n) !== n || !existsSync(path.join(d.out, n))) throw new MoonError(`no film "${n}" in ${d.out}`); return path.join(d.out, n) }) // all must exist before any goes
+    const all = [file!, ...rest].map(n => { if (!H.MEDIA.test(n)) return own(n); const o = H.outputs().find(o => o.file === n); if (!o) throw new MoonError(`no film "${n}" in ${d.out}`); return o.path }) // all must exist before any goes
     for (const p of all) { const films = p.endsWith('.js') ? H.usedBy(path.basename(p, '.js')) : []; say({ removed: p, to: H.discard(p), films }, `${path.basename(p)} → trash${films.length ? `   still a shot of ${films.join(', ')}` : ''}`) }
   },
   async cut() {
@@ -188,18 +192,29 @@ const simple: Record<string, () => Promise<any> | any> = {
   async look() {
     H.ensure(); need(file, 'at which picture or video?'); await import('./host.ts'); const M = await import('./media.ts'), { look } = await import('./look.ts')
     const pair = (t: string) => { const [k, at] = t.split('='), q = (at ?? '').split(',').map(Number); if (!/^[a-z]\w*$/i.test(k) || q.length !== 2 || !q.every(x => x >= 0 && x <= 1)) throw new MoonError(`--mark ${t}: write name=x,y with fractions of the picture, 0..1`); return [k, q] }
-    const o = { eyes: v.eyes?.split(',').map(Number), mark: v.mark && Object.fromEntries(v.mark.map(pair)), noDepth: v.depth === false, noCut: v.cut === false, spots: N('spots'), fps: N('fps'), from: N('from'), dur: N('dur'), size: N('size') }, f = (p: number[]) => p.map(x => x.toFixed(3)).join(' ')
+    const o = { eyes: v.eyes?.split(',').map(Number), mark: v.mark && Object.fromEntries(v.mark.map(pair)), noDepth: v.depth === false, noCut: v.cut === false, spots: N('spots'), fps: N('fps'), from: N('from'), dur: N('dur'), size: N('size'), figure: v.figure, within: v.within?.split(',').map(Number) }, f = (p: number[]) => p.map(x => x.toFixed(3)).join(' ')
     for (const x of [file!, ...rest]) {
       const r = await look(M.mediaFile(x, process.cwd()), o), m = r.marks, F = m.frames ? m.frames[0] : m.faces ?? []
-      say(r.kind === 'video' ? { ...r, marks: { faces: F, framesWithFaces: m.frames?.filter(l => l.length).length, tracks: m.tracks?.length } } : r, [`${path.basename(r.file)}   ${r.width}×${r.height}${r.frames ? `   ${r.frames} frames` : ''}`,
-        ...(F.length ? F.map((q, i) => `  face ${i}   eyeL ${f(q.eyeL)}   eyeR ${f(q.eyeR)}   nose ${f(q.nose)}   mouth ${f(q.mouth)}${q.score ? `   ${q.score.toFixed(2)}` : ''}`) : ['  no face found; if there is one:  --eyes x,y,x,y']), ...(m.frames ? [`  faces in ${m.frames.filter(l => l.length).length} frames · ${m.tracks?.length ?? 0} moving points`] : [`  ${m.spots?.length ?? 0} spots${r.depth ? ' · depth' : ''}${r.cut ? ' · cut-out' : ''}`]), ...Object.entries(m.points ?? {}).map(([k, p]) => `  ${k}   ${f(p)}`), `  ${r.preview}`].join('\n'))
+      say(r.kind === 'video' ? { ...r, marks: { faces: F, figure: m.figure && { ...m.figure, at: m.figure.at.length }, framesWithFaces: m.frames?.filter(l => l.length).length, tracks: m.tracks?.length } } : r, [`${path.basename(r.file)}   ${r.width}×${r.height}${r.frames ? `   ${r.frames} frames` : ''}`,
+        ...(F.length ? F.map((q, i) => `  face ${i}   eyeL ${f(q.eyeL)}   eyeR ${f(q.eyeR)}   nose ${f(q.nose)}   mouth ${f(q.mouth)}${q.score ? `   ${q.score.toFixed(2)}` : ''}`) : ['  no face found; if there is one:  --eyes x,y,x,y']), ...(m.frames ? [`  faces in ${m.frames.filter(l => l.length).length} frames · ${m.tracks?.length ?? 0} moving points`] : [`  ${m.spots?.length ?? 0} spots${r.depth ? ' · depth' : ''}${r.cut ? ' · cut-out' : ''}`]), ...(m.figure ? [`  figure   box ${f(m.figure.at[0].slice(0, 4))}   centre ${f(m.figure.at[0].slice(4, 6))}   deep ${f(m.figure.at[0].slice(7, 9))}   ${(m.figure.at[0][6] * 100).toFixed(1)}% of the picture${m.figure.at.length > 1 ? `   ${m.figure.at.length} frames` : ''}`] : []), ...Object.entries(m.points ?? {}).map(([k, p]) => `  ${k}   ${f(p)}`), `  ${r.preview}`].join('\n'))
     }
   },
   cat() { H.ensure(); process.stdout.write(readFileSync(H.sceneFile(need(file, 'which scene?')), 'utf8')) },
   path() { const d = H.ensure(), p = file ? H.sceneFile(file) : d.home; say({ path: p }, p) },
   edit() { H.ensure(); const p = H.sceneFile(need(file, 'which scene?')), e = process.env.VISUAL || process.env.EDITOR; if (e && process.stdin.isTTY) { const r = spawnSync(`${e} "$MOON_FILE"`, { stdio: 'inherit', shell: true, env: { ...process.env, MOON_FILE: p } }); process.exitCode = r.status ?? 1 } else if (process.platform === 'darwin') launch('open', ['-t', p]); else system(p); if (!e || v.json) say({ path: p }, p) },
-  films() { H.ensure(); const l = H.outputs().filter(o => !file || o.file.startsWith(file)); say(l, l.length ? table(l.map(o => [o.file, mb(o.size).padStart(9), new Date(o.mtime).toLocaleString('sv').slice(0, 16)])) : 'nothing rendered yet: moon render <scene>') },
-  open() { const d = H.ensure(); if (!file) { system(d.home); return say({ path: d.home }, d.home) } const o = H.outputOf(file); if (!o) throw new MoonError(`nothing rendered for "${file}": moon render ${file}`); system(o.path, v.reveal); say({ path: o.path }, o.path) },
+  films() { H.ensure(); const l = H.outputs().filter(o => !file || o.file.startsWith(file) || path.basename(o.file).startsWith(file)); say(l, l.length ? table(l.map(o => [o.file, mb(o.size).padStart(9), new Date(o.mtime).toLocaleString('sv').slice(0, 16)])) : 'nothing rendered yet: moon render <scene>') },
+  async pack() {
+    const d = H.ensure(), P = await import('./pack.ts'), said = [file, ...rest].filter(Boolean) as string[], all = names(), films: import('./pack.ts').Film[] = [], none: string[] = []
+    const add = (name: string, chapter?: string, asked = true) => { const o = H.outputOf(`${name}.mp4`) ?? H.outputOf(name), src = path.join(d.scenes, `${name}.js`); if (!o || /\.png$/i.test(o.file)) { if (asked) none.push(name); return } if (!films.some(f => f.name === name)) films.push({ name, file: o.path, chapter, about: existsSync(src) ? about(src) : '' }) }
+    for (const s of said) { const [, title, list] = s.match(/^([^=]+)=(.+)$/) ?? []; if (list) list.split(',').filter(Boolean).forEach(n => add(n.trim(), title)); else add(s) }
+    if (!said.length) all.forEach(n => add(n, undefined, false))
+    if (none.length) throw new MoonError(`not rendered yet: ${none.join(' ')}\nmoon render ${none.join(' ')}`); if (!films.length) throw new MoonError('nothing rendered yet: moon render <scene>')
+    const title = v.title ?? 'films', size = N('size') ?? (v.one ? 480 : 720), slug = `pack-${title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'films'}`, one = v.one ? path.resolve(v.out ?? path.join(d.out, `${slug}.html`)) : undefined, out = one ? path.join(d.state, 'packs', `${slug}-${size}`) : path.resolve(v.out ?? path.join(d.out, slug))
+    const r = await P.pack(films, out, { title, size, one, onFilm: f => { if (!v.json) console.log(`${f.name.padEnd(18)} ${f.dur.toFixed(1)}s`) } })
+    if (v.open) system(r.page)
+    say({ out: r.out, page: r.page, zip: r.zip, films: r.films.map(f => f.name) }, r.zip ? `${r.page}\n${r.zip}  ${mb(r.bytes)}` : `${r.page}  ${mb(r.bytes)}`)
+  },
+  open() { const d = H.ensure(); if (!file) { system(d.home); return say({ path: d.home }, d.home) } const pk = [path.join(d.out, path.basename(file), 'index.html'), path.join(d.out, `${path.basename(file, '.html')}.html`)].find(p => existsSync(p)); if (pk) { system(pk, v.reveal); return say({ path: pk }, pk) } const o = H.outputOf(file); if (!o) throw new MoonError(`nothing rendered for "${file}": moon render ${file}`); system(o.path, v.reveal); say({ path: o.path }, o.path) },
 }
 const names = () => readdirSync(H.dirs().scenes).filter(f => /^[^_.].*\.js$/.test(f)).map(f => f.slice(0, -3)).sort()
 /** the shots of a film, as they play */

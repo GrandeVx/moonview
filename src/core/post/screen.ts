@@ -4,7 +4,7 @@ import type { Frame, PostDef, PostRT, RGB } from '../types.ts'
 import { ev, hash, smooth, type Sig } from '../signal.ts'
 import { MoonError } from '../gpu.ts'
 import { FILTERS } from '../picture.ts'
-import { mk, pass, type Fx } from './kit.ts'
+import { at, mk, pass, type Center, type Fx } from './kit.ts'
 
 /** Halftone print. `cell` design px (default 9), `angle` radians (default 0.4), kind 'dot' | 'line' | 'cross', `invert` 1 = black ink dots on paper, `color` ink of the light parts, `bg`, `soft` 0..1 edge. */
 export function halftone(o: Fx & { cell?: Sig; angle?: Sig; kind?: 'dot' | 'line' | 'cross'; invert?: Sig; color?: Sig<RGB>; bg?: Sig<RGB>; soft?: Sig } = {}): PostDef {
@@ -32,21 +32,61 @@ function blueNoise() {
   E.set(E0); on.set(on0); for (let r = c; r < N; r++) { const b = find(0, false); add(b, 1); rank[b] = r }
   return (blueCache = rank.map(v => (v + 0.5) / N))
 }
-/** Ordered dithering. `levels` per channel (default 2), kind 'bayer' (default, crosshatched, retro) | 'blue' (organic grain), `size` of a dot in design px (default 4), `mono` true = by luminance (default). */
-export function dither(o: Fx & { levels?: Sig; kind?: 'bayer' | 'blue'; size?: Sig; mono?: boolean } = {}): PostDef {
+/** error diffusion: how much of the error of an earlier dot (dx, dy) lands on this one */
+const SPREAD: Record<string, [number, number, number][]> = {
+  floyd: [[-1, 0, 7 / 16], [-1, -1, 1 / 16], [0, -1, 5 / 16], [1, -1, 3 / 16]],
+  atkinson: [[-1, 0, 1 / 8], [-2, 0, 1 / 8], [-1, -1, 1 / 8], [0, -1, 1 / 8], [1, -1, 1 / 8], [0, -2, 1 / 8]],
+}
+export interface DitherOpts extends Fx {
+  /** tones per channel (default 2) */ levels?: Sig
+  /** 'bayer' crosshatched, retro (default) · 'blue' organic grain · 'floyd' Floyd–Steinberg error diffusion, faithful · 'atkinson' the old Macintosh: brighter, clean whites and blacks */ kind?: 'bayer' | 'blue' | 'floyd' | 'atkinson'
+  /** side of a dot, design px (default 4) */ size?: Sig
+  /** by luminance (default) or each colour channel by itself */ mono?: boolean
+  /** colours of the unlit and lit dots; without them the dots keep the hue of the image */ ink?: Sig<RGB>; paper?: Sig<RGB>
+  /** before the dots: contrast around mid grey (default 1), light added (default 0), detail pushed out (default 0, try .6) */ contrast?: Sig; lift?: Sig; crisp?: Sig
+  /** exponent on the tones: 2.2 = the dots, seen from afar, are as light as the image; 1 = airier shadows. Default 1, 'floyd' 2.2 */ gamma?: Sig
+  /** 'bayer' and 'blue': the pattern travels with this point instead of being glued to the glass */ stick?: Center
+}
+/** Few tones made of dots. `kind` chooses how: a fixed pattern or the error handed on to the neighbours. */
+export function dither(o: DitherOpts = {}): PostDef {
+  const kind = o.kind ?? 'bayer', near = SPREAD[kind], two = o.ink !== undefined || o.paper !== undefined
+  if (!near && kind !== 'bayer' && kind !== 'blue') throw new MoonError(`dither: kind "${kind}" is not one of bayer blue floyd atkinson`)
+  const TONE = /* wgsl */ `fn _dot(t:texture_2d<f32>,id:vec2f,z:f32,tone:vec4f)->vec3f{ let k=i32(min(4.,ceil(z))); var c=vec3f(0.); for(var i=0;i<k*k;i++){ c+=textureSampleLevel(t,LIN,(id+(vec2f(f32(i%k),f32(i/k))+.5)/f32(k))*z/G.res.xy,0.).rgb; } c/=f32(k*k);
+  if(tone.z>0.){ var b=vec3f(0.); for(var i=0;i<8;i++){ b+=textureSampleLevel(t,LIN,(id+.5+cs(TAU*f32(i)/8.)*2.2)*z/G.res.xy,0.).rgb; } c+=(c-b/8.)*tone.z*2.; }
+  return pow(clamp((c-.5)*tone.x+.5+tone.y,vec3f(0.),vec3f(1.)),vec3f(tone.w)); }`
+  const SHOW = o.mono === false ? 'let g=q;' : two ? 'let g=vec3f(q.x);' : 'let g=mix(vec3f(1.),hue/max(max(hue.x,max(hue.y,hue.z)),1e-3),step(1e-3,_lum(hue)))*q.x;'
+  const END = /* wgsl */ `${SHOW} return mix(s0,vec4f(${two ? 'mix(o_ink,o_paper,g)' : 'g'},s0.a),o_mix);`, OPT = ['levels', 'size', 'mix', 'tone:4', 'ink:3', 'paper:3', 'off:2']
+  const vals = (f: Frame, px: number) => { const z = Math.max(1, Math.round(ev(o.size ?? 4, f) * px)), p = o.stick ? at(o.stick, f) : [0, 0]; return { z, v: { levels: ev(o.levels ?? 2, f), size: z, mix: ev(o.mix ?? 1, f), 'tone:4': [ev(o.contrast ?? 1, f), ev(o.lift ?? 0, f), ev(o.crisp ?? 0, f), ev(o.gamma ?? (kind === 'floyd' ? 2.2 : 1), f)], 'ink:3': ev(o.ink ?? [0, 0, 0], f) as number[], 'paper:3': ev(o.paper ?? [1, 1, 1], f) as number[], 'off:2': [Math.round(p[0] / z), Math.round(p[1] / z)] } } }
   return { kind: 'dither', space: o.space ?? 'display', async create(ctx: Ctx): Promise<PostRT> {
-    const blue = o.kind === 'blue', n = blue ? 64 : 8, m = blue ? blueNoise() : BAYER, tex = ctx.gpu.tex(n, n, 'rgba16float', 'dither'), h = new Uint16Array(n * n * 4)
+    if (near) {
+      // Every dot waits for the ones before it. Rows run together, each two dots behind the row above: 256 rows at a time, one step per column.
+      const cells = ctx.W * ctx.H / Math.max(1, Math.floor(ctx.px * (typeof o.size === 'function' ? 1 : (o.size as number) ?? 4))) ** 2 + (ctx.W + ctx.H) * 2, E = ctx.gpu.buffer(Math.ceil(cells) * 16, undefined, 'dither.error'), V = ctx.gpu.buffer(Math.ceil(cells) * 16, undefined, 'dither.dots'), U = ctx.gpu.uniform(48, 'dither')
+      const run = await ctx.gpu.compute(`dither.${kind}`, [{ name: 't', as: 'tex' }, { name: 'U', as: 'uniform:array<vec4f,3>' }, { name: 'E', as: 'rw:array<vec4f>' }, { name: 'V', as: 'rw:array<vec4f>' }], /* wgsl */ `${TONE}
+fn err(x:i32,y:i32,w:i32)->vec3f{ if(x<0||y<0||x>=w){ return vec3f(0.); } return E[y*w+x].rgb; }
+@compute @workgroup_size(256) fn main(@builtin(local_invocation_index) li:u32){ begin(.5); let w=i32(U[0].x); let h=i32(U[0].y); let L=max(1.,U[0].w-1.);
+  for(var s=0;s<i32(U[2].x);s++){ for(var k=0;k<i32(U[2].y);k++){ let y=s*256+i32(li); let x=k-2*i32(li);
+    if(y<h&&x>=0&&x<w){ var c=_dot(t,vec2f(f32(x),f32(y)),U[0].z,U[1]); ${o.mono === false ? '' : 'c=vec3f(dot(c,vec3f(.2126,.7152,.0722)));'}
+      c+=${near.map(([dx, dy, k]) => `err(x${dx < 0 ? dx : `+${dx}`},y${dy < 0 ? dy : `+${dy}`},w)*${k}`).join('+')};
+      let q=clamp(round(c*L)/L,vec3f(0.),vec3f(1.)); E[y*w+x]=vec4f(clamp(c-q,vec3f(-1.),vec3f(1.)),0.); V[y*w+x]=vec4f(q,1.); }
+    storageBarrier(); } } }`)
+      const p = await mk(ctx, 'dither', OPT, ['t'], /* wgsl */ `let s0=textureLoad(t,vec2i(xy),0); let hue=_at(t,(floor(xy/o_size)+.5)*o_size).rgb; let w=i32(ceil(G.res.x/o_size)); let id=vec2i((xy-.01)/o_size); let q=V[id.y*w+id.x].rgb; ${END}`, { binds: [{ name: 'V', as: 'read:array<vec4f>' }] })
+      return { render(_e, f, s, d) {
+        const { z, v } = vals(f, ctx.px), w = Math.ceil(ctx.W / z), h = Math.ceil(ctx.H / z)
+        ctx.gpu.write(U, new Float32Array([w, h, z, v.levels, ...v['tone:4'], Math.ceil(h / 256), w + 2 * 255 + 1, 0, 0])); run.dispatch(ctx.enc, run.bind(s, U, E, V), 1); p.draw(0, d, v, s, V as any)
+      }, dispose() { p.dispose(); E.destroy(); V.destroy(); U.destroy() } }
+    }
+    const blue = kind === 'blue', n = blue ? 64 : 8, m = blue ? blueNoise() : BAYER, tex = ctx.gpu.tex(n, n, 'rgba16float', 'dither'), h = new Uint16Array(n * n * 4)
     m.forEach((v, i) => { const e = Math.floor(Math.log2(v)); h[i * 4] = ((e + 15) << 10) | Math.min(1023, Math.round((v / 2 ** e - 1) * 1024)) })
     ctx.gpu.dev.queue.writeTexture({ texture: tex }, h, { bytesPerRow: n * 8 }, [n, n])
-    const p = await mk(ctx, 'dither', ['levels', 'size', 'mix'], ['t', 'M'], /* wgsl */ `
-  let s0=textureLoad(t,vec2i(xy),0); let z=max(1.,round(o_size*px)); let id=floor((xy-.01)/z); let k=i32(min(4.,ceil(z))); var c=vec3f(0.);
-  for(var i=0;i<k*k;i++){ c+=_at(t,(id+(vec2f(f32(i%k),f32(i/k))+.5)/f32(k))*z).rgb; } c/=f32(k*k);
-  let th=textureLoad(M,vec2i(id)&vec2i(${n - 1}),0).r; let L=max(1.,o_levels-1.);
-  ${o.mono === false ? 'c=floor(clamp(c,vec3f(0.),vec3f(1.))*L+th*.998)/L;' : 'let l=clamp(_lum(c),0.,1.); let q=floor(l*L+th*.998)/L; let hue=c/max(max(c.x,max(c.y,c.z)),1e-3); c=mix(vec3f(1.),hue,step(1e-3,l))*q;'}
-  return mix(s0,vec4f(c,s0.a),o_mix);`)
-    return { render(_e, f, s, d) { p.draw(0, d, { levels: ev(o.levels ?? 2, f), size: ev(o.size ?? 4, f), mix: ev(o.mix ?? 1, f) }, s, tex) }, dispose() { p.dispose(); tex.destroy() } }
+    const p = await mk(ctx, 'dither', OPT, ['t', 'M'], /* wgsl */ `
+  let s0=textureLoad(t,vec2i(xy),0); let id=floor((xy-.01)/o_size); let c=_dot(t,id,o_size,o_tone); let hue=c;
+  let th=textureLoad(M,(vec2i(id-o_off)%${n}+${n})%${n},0).r; let L=max(1.,o_levels-1.);
+  let q=floor(${o.mono === false ? 'c' : 'vec3f(clamp(_lum(c),0.,1.))'}*L+th*.998)/L; ${END}`, { fns: TONE })
+    return { render(_e, f, s, d) { p.draw(0, d, vals(f, ctx.px).v, s, tex) }, dispose() { p.dispose(); tex.destroy() } }
   } }
 }
+/** One bit: every dot is ink or paper, nothing between. `dither` with Atkinson's error diffusion, dots of 3, some contrast; every option of `dither` works. Put it in `space: 'final'` to include the HUD. */
+export const onebit = (o: DitherOpts = {}) => dither({ kind: 'atkinson', size: 3, ink: [0, 0, 0], paper: [1, 1, 1], contrast: 1.15, crisp: 0.5, ...o, levels: 2 })
 /** Scan lines: `size` design px per line (default 4), `strength` (default 0.35), `roll` lines per second drifting down (default 0). Bright lines swell, brightness is preserved. */
 export const scanlines = (o: Fx & { size?: Sig; strength?: Sig; roll?: Sig } = {}) => pass('scanlines', 'display', o, { size: o.size ?? 4, strength: o.strength ?? 0.35, roll: o.roll ?? 0 }, /* wgsl */ `
   let h=max(o_size*px,2.); let l=_lum(src0.rgb); let w=.5+.5*cos(TAU*(xy.y/h-o_roll*T)); let k=o_strength*(1.-.55*sat(l)); c=vec4f(src0.rgb*(1.-k*w)*(1.+k*.35),src0.a);`)

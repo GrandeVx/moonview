@@ -11,13 +11,12 @@ import { createServer as createVite, parseSync, type Plugin, type ViteDevServer 
 import { FORMATS, MoonError } from '../core/index.ts'
 import { ROOT } from './root.ts'
 import * as Cache from './cache.ts'
-import { infoOf, kindOf, listMedia, lookFile, mediaFile, freeName, packVideo } from './media.ts'
-import { ensure, soundFile, claim, release, posters, discard, rename } from './home.ts'
+import { cutFile, infoOf, kindOf, listMedia, lookFile, mediaFile, freeName, packVideo } from './media.ts'
+import { ensure, soundFile, claim, release, posters, discard, rename, outputs } from './home.ts'
 
 const { home: HOME, scenes: SCENES, out: OUT, media: MEDIAS } = ensure()
 const UI = path.join(ROOT, 'src/ui'), CORE = path.join(ROOT, 'src/core')
 const MIME: Record<string, string> = { jpeg: 'image/jpeg', webp: 'image/webp', avif: 'image/avif', html: 'text/html; charset=utf-8', css: 'text/css', svg: 'image/svg+xml', woff2: 'font/woff2', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', mp4: 'video/mp4', mov: 'video/quicktime', wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg', aif: 'audio/aiff', aiff: 'audio/aiff' }
-const MEDIA = ['mp4', 'mov', 'gif', 'png']
 const extOf = (f: string) => path.extname(f).slice(1).toLowerCase()
 
 class Http extends Error { status: number; constructor(status: number, m: string) { super(m); this.status = status } }
@@ -30,6 +29,8 @@ function inside(dir: string, name: unknown, ext = ''): string {
   if (fs.existsSync(p) && path.dirname(fs.realpathSync(p)) !== fs.realpathSync(dir)) throw new Http(400, 'outside the project')
   return p
 }
+/** a film, maybe in a folder of `out/` */
+const filmPath = (name: unknown) => { const [d, f, ...more] = String(name).split('/'); return f && !more.length ? inside(inside(OUT, d), f) : inside(OUT, name) }
 const scenePath = (name: unknown) => inside(SCENES, name, '.js')
 
 // ---- scenes and files ------------------------------------------------------------------------------------------------
@@ -47,10 +48,7 @@ function listScenes(): SceneInfo[] {
     } catch { return [] }
   }).sort((a, b) => b.mtime - a.mtime)
 }
-function listOutputs() {
-  if (!fs.existsSync(OUT)) return []
-  return fs.readdirSync(OUT).filter(f => MEDIA.includes(extOf(f)) && !f.startsWith('.')).flatMap(f => { try { const s = fs.statSync(path.join(OUT, f)); return [{ file: f, size: s.size, mtime: s.mtimeMs }] } catch { return [] } }).sort((a, b) => b.mtime - a.mtime)
-}
+const listOutputs = () => outputs().map(({ path: _, ...o }) => o)
 function writeAtomic(p: string, s: string) { const tmp = `${p}.${process.pid}.tmp`; fs.writeFileSync(tmp, s); fs.renameSync(tmp, p) }
 
 function sendFile(req: IncomingMessage, res: ServerResponse, p: string, download = false) {
@@ -182,7 +180,7 @@ export async function serve(o: { port?: number; scene?: string }) {
   }
   vite.watcher.on('change', changed).on('add', changed).on('unlink', changed)
   fs.mkdirSync(OUT, { recursive: true })
-  let ot: any; const outWatch = fs.watch(OUT, () => { clearTimeout(ot); ot = setTimeout(() => push('outputs', listOutputs()), 150) })
+  let ot: any; const outWatch = fs.watch(OUT, { recursive: true }, () => { clearTimeout(ot); ot = setTimeout(() => push('outputs', listOutputs()), 150) })
 
   const body = async (req: IncomingMessage) => {
     if (!/^application\/json/.test(req.headers['content-type'] ?? '')) throw new Http(415, 'expected JSON')
@@ -233,7 +231,7 @@ export async function serve(o: { port?: number; scene?: string }) {
       case 'GET media-info': return infoOf(mediaFile(url.searchParams.get('file') ?? '', SCENES))
       case 'GET media': {
         const g = url.searchParams, p = mediaFile(g.get('file') ?? '', SCENES), part = g.get('part'), n = (k: string) => (g.has(k) ? Number(g.get(k)) : undefined)
-        if (part === 'depth' || part === 'cut') return sendFile(req, res, lookFile(p, `${part}.png`))
+        if (part === 'depth' || part === 'cut') return sendFile(req, res, part === 'cut' ? cutFile(p) : lookFile(p, 'depth.png'))
         if (kindOf(p) !== 'video') return sendFile(req, res, p)
         const b = await packVideo(p, { size: n('size'), fps: n('fps'), from: n('from'), dur: n('dur') }); res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': b.length }); res.end(b); return
       }
@@ -249,8 +247,8 @@ export async function serve(o: { port?: number; scene?: string }) {
         if (!Cache.enabled()) { req.resume(); return { ok: false } }
         const r = Cache.room(arg); try { await pipeline(req, fs.createWriteStream(r.tmp)); r.keep() } catch (e) { r.drop(); throw e } return { ok: true }
       }
-      case 'GET out': return sendFile(req, res, inside(OUT, arg), url.searchParams.has('download'))
-      case 'POST reveal': { const p = inside(OUT, (await body(req)).file); if (!fs.existsSync(p)) throw new Http(404, 'file is gone'); const [c, a] = process.platform === 'darwin' ? ['open', ['-R', p]] : process.platform === 'win32' ? ['explorer', [`/select,${p}`]] : ['xdg-open', [OUT]]; spawn(c as string, a as string[], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); return { ok: true } }
+      case 'GET out': return sendFile(req, res, filmPath(arg), url.searchParams.has('download'))
+      case 'POST reveal': { const p = filmPath((await body(req)).file); if (!fs.existsSync(p)) throw new Http(404, 'file is gone'); const [c, a] = process.platform === 'darwin' ? ['open', ['-R', p]] : process.platform === 'win32' ? ['explorer', [`/select,${p}`]] : ['xdg-open', [OUT]]; spawn(c as string, a as string[], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); return { ok: true } }
       case 'POST render': return queue.add(await body(req))
       case 'DELETE render': queue.cancel(Number(arg)); return { ok: true }
     }

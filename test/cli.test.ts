@@ -61,6 +61,17 @@ test('posters: one per project, redone only when the scene changes, a broken sce
   assert.deepEqual(run().filter(r => r.out), []); const p = path.join(home, 'scenes/a.js'), later = new Date(Date.now() + 5000); fs.utimesSync(p, later, later); assert.deepEqual(run().filter(r => r.out).map(r => r.name), ['a'])
   fs.rmSync(path.join(home, 'scenes/bad.js'))
 })
+test('films put in a folder of out/ are still found', () => {
+  json('new', 'sorted'); json('render', 'sorted', '--dur', '0.2', '--size', '64'); const d = path.join(home, 'out/chosen'); fs.mkdirSync(d); fs.renameSync(path.join(home, 'out/sorted.mp4'), path.join(d, 'sorted.mp4'))
+  assert.deepEqual(json('films', 'sorted').map((f: any) => f.file), ['chosen/sorted.mp4']); json('rm', 'chosen/sorted.mp4'); assert.equal(json('films', 'sorted').length, 0); json('rm', 'sorted')
+})
+test('a pack: films, a page, a zip that opens; again, only what changed', () => {
+  json('new', 'packed', '--template', 'field'); fails(/not rendered yet: packed/, 'pack', 'packed'); json('render', 'packed', '--scale', '0.1', '--duration', '0.4')
+  const p = json('pack', 'mine=packed', '--title', 'A <b>'), html = fs.readFileSync(p.page, 'utf8'); assert.deepEqual(p.films, ['packed']); assert.match(html, /"chapter":"mine"/); assert.ok(!html.includes('A <b>')); assert.ok(fs.existsSync(path.join(p.out, 'films/packed.jpg')))
+  const u = spawnSync('unzip', ['-t', p.zip], { encoding: 'utf8' }); if (!u.error) assert.match(u.stdout, /No errors/)
+  const m = () => fs.statSync(path.join(p.out, 'films/packed.mp4')).ctimeMs, was = m(); json('pack', 'mine=packed', '--title', 'A <b>'); assert.equal(m(), was)
+  const q = json('pack', 'mine=packed', '--title', 'A <b>', '--one'), one = fs.readFileSync(q.page, 'utf8'), film = Buffer.from(one.match(/<script type="text\/plain" id="f0">([^<]+)</)![1], 'base64'); assert.match(q.page, /out\/pack-a-b\.html$/); assert.equal(film.toString('latin1', 4, 8), 'ftyp'); assert.match(one, /ONE = true/); assert.ok(one.trimEnd().endsWith('</html>'))
+})
 test('settings', () => { assert.equal(json('cache').limit, 2e9); json('cache', 'clear'); json('config', 'mbps', '12'); assert.equal(json('config').mbps, '12'); json('config', 'mbps', 'default'); assert.deepEqual(json('config'), {}); fails(/no setting/, 'config', 'nope', '1'); fails(/not a number/, 'config', 'crf', 'x') })
 test('the studio: one per instance, found and closed from anywhere', async () => {
   const a = json('ui', 'a', '-d', '-p', '4977'); assert.equal(a.url, 'http://127.0.0.1:4977/#a'); assert.equal(json('ui').url, 'http://127.0.0.1:4977/')

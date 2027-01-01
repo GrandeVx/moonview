@@ -20,7 +20,9 @@ export function mediaFile(file: string, base = dirs().scenes): string {
   if (!kindOf(p)) throw new MoonError(`${file}: not a picture, video or 3D scan`); return p
 }
 /** what `moon look` learned about a file is kept beside it, in .look/ */
-export const lookFile = (p: string, what: 'json' | 'depth.png' | 'cut.png') => path.join(path.dirname(p), '.look', `${path.basename(p)}.${what}`)
+export const lookFile = (p: string, what: 'json' | 'depth.png' | 'cut.png' | 'cut.pack') => path.join(path.dirname(p), '.look', `${path.basename(p)}.${what}`)
+/** the cut-out: one picture, or a pack of them for a video */
+export const cutFile = (p: string) => lookFile(p, KINDS.video.test(p) ? 'cut.pack' : 'cut.png')
 export const marksOf = (p: string): Marks | undefined => { const f = lookFile(p, 'json'); if (!isFile(f)) return; try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e: any) { throw new MoonError(`${f}: ${e.message}`) } }
 export function saveMarks(p: string, m: Marks) { const f = lookFile(p, 'json'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(m)) }
 
@@ -42,15 +44,15 @@ export async function packVideo(p: string, o: MediaOpts = {}): Promise<Buffer> {
 const buf = (b: Buffer) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
 /** what the browser needs before it asks for the bytes; `v` changes when any of it does */
 export function infoOf(p: string) {
-  const at = (f: string) => (isFile(f) ? fs.statSync(f).mtimeMs : 0), d = at(lookFile(p, 'depth.png')), c = at(lookFile(p, 'cut.png'))
+  const at = (f: string) => (isFile(f) ? fs.statSync(f).mtimeMs : 0), d = at(lookFile(p, 'depth.png')), c = at(cutFile(p))
   return { name: path.basename(p), pack: KINDS.video.test(p), marks: marksOf(p), depth: d, cut: c, v: at(p) }
 }
 /** scenes ask for files near themselves: the folder of the scene being loaded */
 export const near = { dir: undefined as string | undefined }
 export const nodeMedia: MediaHost = {
   async read(file, o) {
-    const p = mediaFile(file, near.dir), i = infoOf(p), side = async (k: 'depth.png' | 'cut.png', on: number) => (on ? buf(await fs.promises.readFile(lookFile(p, k))) : undefined)
-    return { ...i, bytes: buf(i.pack ? await packVideo(p, o) : await fs.promises.readFile(p)), depth: await side('depth.png', i.depth), cut: await side('cut.png', i.cut) }
+    const p = mediaFile(file, near.dir), i = infoOf(p), side = async (f: string, on: number) => (on ? buf(await fs.promises.readFile(f)) : undefined)
+    return { ...i, bytes: buf(i.pack ? await packVideo(p, o) : await fs.promises.readFile(p)), depth: await side(lookFile(p, 'depth.png'), i.depth), cut: await side(cutFile(p), i.cut) }
   },
   decode, resize,
 }
@@ -61,7 +63,7 @@ export function listMedia(): MediaInfo[] {
 }
 function listIn(d: string): MediaInfo[] {
   if (!fs.existsSync(d)) return []
-  return fs.readdirSync(d).filter(f => !f.startsWith('.') && kindOf(f)).map(f => { const p = path.join(d, f), s = fs.statSync(p), m = marksOf(p); return { file: f, kind: kindOf(f)!, size: s.size, mtime: s.mtimeMs, faces: m ? (m.frames?.[0] ?? m.faces ?? []).length : undefined, depth: isFile(lookFile(p, 'depth.png')), cut: isFile(lookFile(p, 'cut.png')) } }).sort((a, b) => a.file.localeCompare(b.file))
+  return fs.readdirSync(d).filter(f => !f.startsWith('.') && kindOf(f)).map(f => { const p = path.join(d, f), s = fs.statSync(p), m = marksOf(p); return { file: f, kind: kindOf(f)!, size: s.size, mtime: s.mtimeMs, faces: m ? (m.frames?.[0] ?? m.faces ?? []).length : undefined, depth: isFile(lookFile(p, 'depth.png')), cut: isFile(cutFile(p)) } }).sort((a, b) => a.file.localeCompare(b.file))
 }
 /** copy a file into media/, under a name nothing else has */
 export function addMedia(src: string): string {
@@ -69,4 +71,4 @@ export function addMedia(src: string): string {
   const to = freeName(path.basename(p)); fs.copyFileSync(p, to, fs.constants.COPYFILE_EXCL); return to
 }
 export function freeName(name: string) { const d = dirs().media; fs.mkdirSync(d, { recursive: true }); const clean = name.normalize('NFKD').replace(/[^\w.-]+/g, '-').replace(/^[-.]+/, '') || 'media', e = path.extname(clean), b = clean.slice(0, clean.length - e.length).replace(/[-.]+$/, '') || 'media'; let f = b + e; for (let i = 2; fs.existsSync(path.join(d, f)); i++) f = `${b}-${i}${e}`; return path.join(d, f) }
-export function removeMedia(file: string) { const p = path.join(dirs().media, path.basename(file)); if (!isFile(p)) throw new MoonError(`no media "${file}"`); for (const k of ['json', 'depth.png', 'cut.png'] as const) fs.rmSync(lookFile(p, k), { force: true }); return discard(p) }
+export function removeMedia(file: string) { const p = path.join(dirs().media, path.basename(file)); if (!isFile(p)) throw new MoonError(`no media "${file}"`); for (const k of ['json', 'depth.png', 'cut.png', 'cut.pack'] as const) fs.rmSync(lookFile(p, k), { force: true }); return discard(p) }

@@ -60,7 +60,7 @@ export function pictures(list: PictureItem[], o: PicturesOpts = {}): LayerDef {
   if (!items.length) throw new MoonError('pictures: the list is empty')
   for (const i of items) { if (i.src.kind === 'scan') throw new MoonError(`${i.src.file} is a 3D scan: use forms.mesh`); if (i.cut && !i.src.cut) throw new MoonError(`${i.src.file} has no cut-out yet: moon look ${i.src.file}`); if (i.filter !== undefined && typeof i.filter === 'string' && !FILTERS[i.filter]) throw new MoonError(`filter "${i.filter}": ${Object.keys(FILTERS).join(', ')} or [r, g, b]`) }
   const kinds = [...new Set(items.slice(1).map(i => i.trans ?? 'fade'))]; for (const kind of kinds) if (/^\w+$/.test(kind) && !TRANS[kind]) throw new MoonError(`trans "${kind}": ${Object.keys(TRANS).join(', ')} or WGSL`)
-  return { kind: 'picture', blend: 'over', name: o.name, opacity: o.opacity, when: o.when, fade: o.fade, post: o.post, ...(o.blend ? { blend: o.blend } : {}), async create(ctx: Ctx) {
+  return { kind: 'picture', blend: 'over', name: o.name, opacity: o.opacity, when: o.when, fade: o.fade, hidden: o.hidden, post: o.post, ...(o.blend ? { blend: o.blend } : {}), async create(ctx: Ctx) {
     const { gpu } = ctx, label = o.name ?? 'picture', two = items.length > 1
     const mip = await gpu.raster('picture.mip', [{ name: 't', as: 'tex' }], 'fn fs(xy:vec2f,uv:vec2f)->vec4f{ return textureSampleLevel(t,LIN,uv,0.); }', 'rgba8unorm')
     const prog = await gpu.raster(label, [{ name: 'U', as: `uniform:array<vec4f,${3 + 2 * N}>` }, ...['A', 'Ad', 'B', 'Bd'].map(name => ({ name, as: 'tex' }))], /* wgsl */ `
@@ -102,12 +102,12 @@ fn fs(xy:vec2f,uv:vec2f)->vec4f{ begin(.5); let n=i32(U[2].x); if(n<=1){return _
     const put = (t: GPUTexture, p: Pixels) => gpu.dev.queue.writeTexture({ texture: t }, p.data as any, { bytesPerRow: p.width * 4 }, [p.width, p.height])
     const curves = items.map(i => (i.like ? toneCurve(i.src, wantMedia(i.like, 'like')) : null))
     /** colour with the cut-out in alpha */
-    const ink = (m: Media, p: Pixels): Pixels => { const c = m.cut; if (!c) return p; const d = new Uint8ClampedArray(p.data); for (let y = 0; y < p.height; y++) { const Y = Math.min(c.height - 1, (y + 0.5) / p.height * c.height - 0.5), y0 = Math.max(0, Math.floor(Y)), y1 = Math.min(c.height - 1, y0 + 1), fy = Math.max(0, Y - y0); for (let x = 0; x < p.width; x++) { const X = Math.min(c.width - 1, (x + 0.5) / p.width * c.width - 0.5), x0 = Math.max(0, Math.floor(X)), x1 = Math.min(c.width - 1, x0 + 1), fx = Math.max(0, X - x0), g = (u: number, v: number) => c.data[(v * c.width + u) * 4]; d[(y * p.width + x) * 4 + 3] = (g(x0, y0) * (1 - fx) + g(x1, y0) * fx) * (1 - fy) + (g(x0, y1) * (1 - fx) + g(x1, y1) * fx) * fy } } return { ...p, data: d } }
+    const ink = (p: Pixels, c?: Pixels): Pixels => { if (!c) return p; const d = new Uint8ClampedArray(p.data); for (let y = 0; y < p.height; y++) { const Y = Math.min(c.height - 1, (y + 0.5) / p.height * c.height - 0.5), y0 = Math.max(0, Math.floor(Y)), y1 = Math.min(c.height - 1, y0 + 1), fy = Math.max(0, Y - y0); for (let x = 0; x < p.width; x++) { const X = Math.min(c.width - 1, (x + 0.5) / p.width * c.width - 0.5), x0 = Math.max(0, Math.floor(X)), x1 = Math.min(c.width - 1, x0 + 1), fx = Math.max(0, X - x0), g = (u: number, v: number) => c.data[(v * c.width + u) * 4]; d[(y * p.width + x) * 4 + 3] = (g(x0, y0) * (1 - fx) + g(x1, y0) * fx) * (1 - fy) + (g(x0, y1) * (1 - fx) + g(x1, y1) * fx) * fy } } return { ...p, data: d } }
     async function show(i: number, n: number): Promise<Tex> {
       const m = items[i].src; let t = kept.get(i)
       if (!t) { const mips = Math.floor(Math.log2(Math.max(m.width, m.height))) + 1, dep = m.depth ? gpu.tex(m.depth.width, m.depth.height, 'rgba8unorm', `${m.file}.depth`) : flat; if (m.depth) put(dep, m.depth); kept.set(i, (t = { tex: gpu.tex(m.width, m.height, 'rgba8unorm', m.file, mips), dep, n: -1, mips })) }
       if (t.n !== n) {
-        put(t.tex, items[i].cut ? ink(m, await m.frame(n)) : await m.frame(n)); t.n = n; const v = (l: number) => t!.tex.createView({ baseMipLevel: l, mipLevelCount: 1 })
+        put(t.tex, items[i].cut ? ink(await m.frame(n), m.cutAt ? await m.cutAt(n) : m.cut) : await m.frame(n)); t.n = n; const v = (l: number) => t!.tex.createView({ baseMipLevel: l, mipLevelCount: 1 })
         for (let l = 1; l < t.mips; l++) mip.draw(ctx.enc, mip.bind(v(l - 1)), v(l)); if (m.kind === 'video') void m.frame((n + 1) % m.frames)
       }
       return t

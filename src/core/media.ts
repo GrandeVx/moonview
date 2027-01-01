@@ -11,7 +11,10 @@ export type Spot = [number, number]
 export interface Face { box: [number, number, number, number]; eyeL: Spot; eyeR: Spot; nose: Spot; mouth: Spot; score?: number; /** the eyes were set by hand: looking again keeps them */ hand?: boolean }
 /** a point followed through a video: `xy[i]` is where it is at frame `from + i` */
 export interface Track { id: number; from: number; xy: Spot[]; size?: number[] }
-export interface Marks { faces?: Face[]; /** named by hand: `moon look x.jpg --mark hand=.3,.8` */ points?: Record<string, Spot>; /** corners worth a tag: x, y, strength 0..1 */ spots?: [number, number, number][]; /** video: faces of every frame */ frames?: Face[][]; tracks?: Track[]; /** video: the stretch that was looked at */ clip?: { fps: number; from: number; frames: number } }
+export interface Marks { faces?: Face[]; /** named by hand: `moon look x.jpg --mark hand=.3,.8` */ points?: Record<string, Spot>; /** corners worth a tag: x, y, strength 0..1 */ spots?: [number, number, number][]; /** video: faces of every frame */ frames?: Face[][]; tracks?: Track[]; /** video: the stretch that was looked at */ clip?: { fps: number; from: number; frames: number }
+  /** `--figure`: per frame x0 y0 x1 y1, centre x y, area, deepest point x y and its distance from the border; read it with `media.figure(t)` */ figure?: { fps: number; from: number; at: number[][] } }
+/** where the figure is, as fractions of the picture */
+export interface Figure { /** x, y, width, height */ box: [number, number, number, number]; center: Spot; /** part of the picture it covers */ area: number; /** the point farthest inside: zoom there and the figure fills the screen */ deep: Spot; /** how far the border is from `deep`, in widths of the picture */ r: number }
 export interface MediaHost {
   /** for a video, `bytes` is a pack made by `packFrames` */
   read(file: string, o: MediaOpts): Promise<{ name: string; bytes: ArrayBuffer; marks?: Marks; depth?: ArrayBuffer; cut?: ArrayBuffer; pack?: boolean }>
@@ -29,9 +32,11 @@ export interface Media {
   marks: Marks
   /** frame 0, always at hand */ pixels: Pixels
   /** brightness = nearness; there after `moon look` */ depth?: Pixels
-  /** brightness = subject, for cutting it out; there after `moon look` */ cut?: Pixels
+  /** brightness = subject, for cutting it out; there after `moon look` (videos: `moon look clip.mp4 --figure`, this is the first frame) */ cut?: Pixels
+  /** video: the cut-out of frame n */ cutAt?(n: number): Promise<Pixels>
   /** frame n of a video */ frame(n: number): Promise<Pixels>
   /** frame shown at a time in seconds; videos loop */ at(t: number): number
+  /** where the figure is at a time, after `moon look … --figure` */ figure(t?: number): Figure
   /** scan: triangles, three numbers per vertex, three indices per face */ positions?: Float32Array; indices?: Uint32Array
 }
 
@@ -42,18 +47,27 @@ const hostOf = (): MediaHost => { const h = (globalThis as any).moonMedia; if (!
  */
 export async function media(file: string, o: MediaOpts = {}): Promise<Media> {
   const h = hostOf(), r = await h.read(file, o), ext = r.name.split('.').pop()!.toLowerCase(), marks = r.marks ?? {}
-  const base = { isMedia: true as const, file, marks }, none: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) }
+  const base = { isMedia: true as const, file, marks, figure: (t = 0) => figureOf(file, marks, (o.from ?? 0) + t) }, none: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) }
   if (/^(stl|ply|obj|glb)$/.test(ext)) return { ...base, kind: 'scan', width: 1, height: 1, aspect: 1, frames: 1, fps: 0, duration: 0, pixels: none, frame: async () => none, at: () => 0, ...parseScan(r.bytes, ext) }
-  const side = async (b?: ArrayBuffer) => (b ? h.decode(new Uint8Array(b)) : undefined), depth = await side(r.depth), cut = await side(r.cut)
+  const side = async (b?: ArrayBuffer) => (b ? h.decode(new Uint8Array(b)) : undefined), depth = await side(r.depth)
   if (r.pack) {
     const v = unpackFrames(r.bytes), kept = new Map<number, Promise<Pixels>>()
     const frame = (n: number) => { const k = Math.max(0, Math.min(v.frames - 1, n | 0)); let p = kept.get(k); if (!p) { kept.set(k, (p = h.decode(v.at(k)))); if (kept.size > 6) kept.delete(kept.keys().next().value!) } return p }
-    const pixels = await frame(0)
-    return { ...base, marks: retime(marks, v.fps, o.from ?? 0, v.frames), kind: 'video', width: pixels.width, height: pixels.height, aspect: pixels.width / pixels.height, frames: v.frames, fps: v.fps, duration: v.frames / v.fps, pixels, depth, cut, frame, at: t => { const n = Math.floor(t * v.fps + 1e-4) % v.frames; return n < 0 ? n + v.frames : n } }
+    const pixels = await frame(0), C = r.cut && unpackFrames(r.cut), held = new Map<number, Promise<Pixels>>()
+    // the cut-out has its own rate and its own stretch: same instant, whatever frame that is
+    const cutAt = C && ((n: number) => { const k = Math.max(0, Math.min(C.frames - 1, Math.round(((o.from ?? 0) + n / v.fps - C.from) * C.fps))); let p = held.get(k); if (!p) { held.set(k, (p = h.decode(C.at(k)))); if (held.size > 6) held.delete(held.keys().next().value!) } return p }), cut = cutAt && await cutAt(0)
+    return { ...base, marks: retime(marks, v.fps, o.from ?? 0, v.frames), kind: 'video', width: pixels.width, height: pixels.height, aspect: pixels.width / pixels.height, frames: v.frames, fps: v.fps, duration: v.frames / v.fps, pixels, depth, cut, cutAt, frame, at: t => { const n = Math.floor(t * v.fps + 1e-4) % v.frames; return n < 0 ? n + v.frames : n } }
   }
-  let pixels = await h.decode(new Uint8Array(r.bytes)); const max = o.size ?? 3000, k = max / Math.max(pixels.width, pixels.height)
+  const cut = await side(r.cut); let pixels = await h.decode(new Uint8Array(r.bytes)); const max = o.size ?? 3000, k = max / Math.max(pixels.width, pixels.height)
   if (k < 1) pixels = h.resize(pixels, Math.round(pixels.width * k), Math.round(pixels.height * k))
   return { ...base, kind: 'image', width: pixels.width, height: pixels.height, aspect: pixels.width / pixels.height, frames: 1, fps: 0, duration: 0, pixels, depth, cut, frame: async () => pixels, at: () => 0 }
+}
+/** A picture made in code: `mediaFrom({ width, height, data })` (rgba, 8 bit) goes wherever a photograph goes. `marks` as `moon look` would write them. */
+export const mediaFrom = (pixels: Pixels, marks: Marks = {}, file = 'drawn'): Media => ({ isMedia: true, file, kind: 'image', width: pixels.width, height: pixels.height, aspect: pixels.width / pixels.height, frames: 1, fps: 0, duration: 0, marks, figure: () => figureOf(file, marks, 0), pixels, frame: async () => pixels, at: () => 0 })
+function figureOf(file: string, m: Marks, t: number): Figure {
+  const F = m.figure; if (!F?.at.length) throw new MoonError(`${file}: no figure known yet: moon look ${file} --figure`)
+  const x = Math.max(0, Math.min(F.at.length - 1, (t - F.from) * F.fps)), a = F.at[Math.floor(x)], b = F.at[Math.ceil(x)], k = x % 1, v = a.map((p, i) => p + (b[i] - p) * k)
+  return { box: [v[0], v[1], v[2] - v[0], v[3] - v[1]], center: [v[4], v[5]], area: v[6], deep: [v[7], v[8]], r: v[9] }
 }
 /** what was seen at one frame rate, read at another: a scene may ask for a different stretch than `moon look` did */
 export function retime(m: Marks, fps: number, from: number, frames: number): Marks {
@@ -74,14 +88,14 @@ export function shrink(p: Pixels, w: number, h: number): Pixels {
 }
 
 // ---- a video as one block of jpegs: "MOONV1", header length, JSON {fps, at:[offsets…]}, pictures ----
-export function packFrames(frames: Uint8Array[], fps: number): Uint8Array {
+export function packFrames(frames: Uint8Array[], fps: number, from = 0): Uint8Array {
   const at = [0]; for (const f of frames) at.push(at[at.length - 1] + f.length)
-  const head = new TextEncoder().encode(JSON.stringify({ fps, at })), out = new Uint8Array(12 + head.length + at[at.length - 1])
+  const head = new TextEncoder().encode(JSON.stringify({ fps, at, ...(from ? { from } : {}) })), out = new Uint8Array(12 + head.length + at[at.length - 1])
   out.set(new TextEncoder().encode('MOONV1')); new DataView(out.buffer).setUint32(8, head.length, true); out.set(head, 12); frames.forEach((f, i) => out.set(f, 12 + head.length + at[i])); return out
 }
-function unpackFrames(b: ArrayBuffer) {
-  const n = new DataView(b).getUint32(8, true), { fps, at } = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 12, n)))
-  return { fps: fps as number, frames: at.length - 1, at: (k: number) => new Uint8Array(b, 12 + n + at[k], at[k + 1] - at[k]) }
+export function unpackFrames(b: ArrayBuffer) {
+  const n = new DataView(b).getUint32(8, true), { fps, at, from = 0 } = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 12, n)))
+  return { fps: fps as number, from: from as number, frames: at.length - 1, at: (k: number) => new Uint8Array(b, 12 + n + at[k], at[k + 1] - at[k]) }
 }
 
 // ---- where a picture lies ----
@@ -114,7 +128,7 @@ export function pinOf(m: Media, s: Shot, n = 0): { z: Spot; pair?: Spot } {
 /** picture → stage as `at + k·(z − pin)` with complex numbers, z in picture units */
 export interface Placed { at: Spot; k: Spot; pin: Spot; /** height of the picture in stage units */ size: number }
 export function placed(m: Media, s: Shot, f: Frame, n = 0): Placed {
-  const { z, pair } = pinOf(m, s, n), at = ev(s.at ?? [0, 0], f) as Spot, w = f.stage[2] * f.W / f.cam.pxScale, h = f.stage[3] * f.H / f.cam.pxScale, fit = Math[s.fit === 'contain' ? 'min' : 'max'](w / m.aspect, h)
+  const { z, pair } = pinOf(m, s, n), at = ev(s.at ?? [0, 0], f) as Spot, px = f.cam?.pxScale ?? Math.min(f.stage[2] * f.W, f.stage[3] * f.H) / 2 /* params come before the camera */, w = f.stage[2] * f.W / px, h = f.stage[3] * f.H / px, fit = Math[s.fit === 'contain' ? 'min' : 'max'](w / m.aspect, h)
   const size = ev(s.size ?? (pair ? 0.5 : fit), f) * ev(s.zoom ?? 1, f), a = ev(s.angle ?? 0, f)
   if (!pair) return { at, k: [size * Math.cos(a), size * Math.sin(a)], pin: z, size }
   const d2 = pair[0] ** 2 + pair[1] ** 2 || 1e-9, c = size * Math.cos(a), q = size * Math.sin(a), d = Math.sqrt(d2) // size·e^{ia}·conj(pair)/|pair|²
@@ -128,13 +142,29 @@ export function placeOf(m: Media, s: Shot, f: Frame, t = f.t) {
   wantMedia(m, 'placeOf'); const n = m.at(t), q = placed(m, s, f, n), P = (z: Spot): Spot => { const x = z[0] - q.pin[0], y = z[1] - q.pin[1]; return [q.at[0] + q.k[0] * x - q.k[1] * y, q.at[1] + q.k[1] * x + q.k[0] * y] }
   const on = (w: string | Spot): Spot => P(typeof w === 'string' ? pinOf(m, { ...s, pin: w }, n).z : [w[0] * m.aspect, -w[1]])
   const hud = (p: Spot): Spot => [(f.cam.cx + p[0] * f.cam.pxScale) / f.px, (f.cam.cy - p[1] * f.cam.pxScale) / f.px], face = (m.marks.frames?.[n] ?? m.marks.faces)?.[s.who ?? 0]
-  const spots: { id: number; at: Spot; px: Spot; k: number }[] = m.marks.tracks ? m.marks.tracks.flatMap(t => { const p = t.xy[n - t.from]; return p ? [{ id: t.id, at: on(p), px: hud(on(p)), k: t.size?.[n - t.from] ?? 1 }] : [] }) : (m.marks.spots ?? []).map((p, i) => ({ id: i, at: on([p[0], p[1]]), px: hud(on([p[0], p[1]])), k: p[2] }))
-  let box: { x: number; y: number; w: number; h: number } | null = null
-  if (face) { const c = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([i, j]) => hud(on([face.box[0] + i * face.box[2], face.box[1] + j * face.box[3]]))), xs = c.map(p => p[0]), ys = c.map(p => p[1]); box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } }
-  return Object.assign(on, { px: (w: string | Spot) => hud(on(w)), box, spots, /** picture height in HUD units */ height: q.size * f.cam.pxScale / f.px })
+  const spots = (): { id: number; at: Spot; px: Spot; k: number }[] => m.marks.tracks ? m.marks.tracks.flatMap(t => { const p = t.xy[n - t.from]; return p ? [{ id: t.id, at: on(p), px: hud(on(p)), k: t.size?.[n - t.from] ?? 1 }] : [] }) : (m.marks.spots ?? []).map((p, i) => ({ id: i, at: on([p[0], p[1]]), px: hud(on([p[0], p[1]])), k: p[2] }))
+  const box = (): { x: number; y: number; w: number; h: number } | null => { if (!face) return null; const c = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([i, j]) => hud(on([face.box[0] + i * face.box[2], face.box[1] + j * face.box[3]]))), xs = c.map(p => p[0]), ys = c.map(p => p[1]); return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } }
+  return Object.defineProperties(Object.assign(on, { px: (w: string | Spot) => hud(on(w)) }), { box: { get: box }, spots: { get: spots }, height: { get: () => q.size * f.cam.pxScale / f.px } }) as unknown as
+    { (w: string | Spot): Spot; px(w: string | Spot): Spot; readonly box: ReturnType<typeof box>; readonly spots: ReturnType<typeof spots>; /** picture height in HUD units */ readonly height: number }
 }
 
 // ---- tone ----
+const STILL = { t: 0, W: 1080, H: 1920, stage: [0, 0, 1, 1], cam: { pxScale: 540 } } as any as Frame
+/**
+ * The picture as numbers, for forms, sound and drawings of your own: `const see = toneOf(david, { pin: 'eyes', at, size })`, then `see(x, y)` → brightness 0..1 at a place of the stage
+ * (0 outside the picture), `see.depth(x, y)` 0..1 near, `see.cut(x, y)` 1 on the subject. The shot must not move. `soft`: radius of what is averaged, stage units.
+ */
+export function toneOf(m: Media, shot: Shot = {}, o: { soft?: number } = {}) {
+  wantMedia(m, 'toneOf'); const q = placed(m, shot, STILL), k2 = q.k[0] ** 2 + q.k[1] ** 2, rad = o.soft ?? 0
+  const uv = (x: number, y: number): Spot => { const X = x - q.at[0], Y = y - q.at[1]; return [((X * q.k[0] + Y * q.k[1]) / k2 + q.pin[0]) / m.aspect, -((Y * q.k[0] - X * q.k[1]) / k2 + q.pin[1])] }
+  const pick = (p: Pixels | undefined, f: (d: Uint8ClampedArray, i: number) => number, r: number) => (x: number, y: number) => {
+    if (!p) return 1; const [u, v] = uv(x, y); if (u < 0 || v < 0 || u >= 1 || v >= 1) return 0
+    const X = u * p.width - 0.5, Y = v * p.height - 0.5, n = Math.floor(r / q.size * p.height), at = (i: number, j: number) => f(p.data, (Math.max(0, Math.min(p.height - 1, j)) * p.width + Math.max(0, Math.min(p.width - 1, i))) * 4)
+    if (n >= 1) { let s = 0, c = 0; const st = Math.max(1, Math.floor(n / 3)); for (let j = -n; j <= n; j += st) for (let i = -n; i <= n; i += st) { s += at(Math.round(X) + i, Math.round(Y) + j); c++ } return s / c }
+    const a = Math.floor(X), b = Math.floor(Y), g = X - a, h = Y - b; return (at(a, b) * (1 - g) + at(a + 1, b) * g) * (1 - h) + (at(a, b + 1) * (1 - g) + at(a + 1, b + 1) * g) * h
+  }
+  return Object.assign(pick(m.pixels, luma, rad), { depth: pick(m.depth, (d, i) => (d[i] * 256 + d[i + 1]) / 65535, 0), cut: pick(m.cut, (d, i) => d[i] / 255, 0), /** stage → fractions of the picture */ uv })
+}
 export const luma = (d: ArrayLike<number>, i: number) => (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255
 /** cumulative tones of a picture (65 knots), of the face when it is known */
 function tones(m: Media): Float64Array {

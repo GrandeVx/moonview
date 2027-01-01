@@ -11,7 +11,8 @@ You make films by writing `<instance>/scenes/<name>.js` and running `moon` (if i
 5. Test the other format (`--format 16:9`). For sound: `moon listen <name> -t 2`.
 6. `moon render <name> -f 9:16,16:9` → `out/<name>.mp4`, `out/<name>-16x9.mp4`.
 
-With photographs, videos or scans: `moon docs media` first. `moon media add <file>`, `moon look <file>` finds eyes, depth, subject and moving points; open the picture it prints and correct the eyes by hand (`--eyes`) before aligning anything. Check the licence of what you download and keep credits.
+With photographs, videos or scans: `moon docs media` first. `moon media add <file>`, `moon look <file>` finds eyes, depth, subject and moving points (`--figure`: the people of a video, frame by frame); open the picture it prints and correct the eyes by hand (`--eyes`) before aligning anything. Check the licence of what you download and keep credits.
+What the film shows must also be explained by it: formulas and live values in the picture (`h.math`, `h.plot`), not only a title. Effects with a mathematics of their own: `flashlight` (a recognised figure becomes light, and a door to another picture), `phosphor` (CRT made of its lines), `mosh`, `onebit`/`dither`, `woodblock`/`bokashi` (`moon docs post`), blob tracking (`blobs`, `moon docs scene`).
 Longer films: make each world its own scene, then `moon new <film> --shots a,b,c` and `moon cut <film> …` (`moon docs sequence`); join shots where their shapes and positions match, and look at each transition with `moon sheet <film> --from --to`.
 If the user has the studio open (`moon ui`), saving the file updates their picture live; `moon show <name> -t 3` takes them to a moment.
 Extending the engine: `docs/INTERNALS.md`.

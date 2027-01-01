@@ -7,7 +7,7 @@ import { createCanvas } from '@napi-rs/canvas'
 
 const home = (process.env.MOON_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-media-'))); after(() => fs.rmSync(home, { recursive: true, force: true }))
 const { nodeHost } = await import('../src/node/host.ts'), { makeRenderer, Reader, stats } = await import('../src/node/render.ts'), M = await import('../src/node/media.ts'), { look } = await import('../src/node/look.ts')
-const { parseScan, retime, placed, shrink } = await import('../src/core/media.ts'), { scene, media, picture, pictures, points, forms, placeOf, packFrames, palette, group } = await import('../src/core/index.ts')
+const { parseScan, retime, placed, shrink } = await import('../src/core/media.ts'), { scene, media, picture, pictures, points, forms, placeOf, packFrames, palette, group, toneOf, mediaFrom, field } = await import('../src/core/index.ts')
 const W = 180, H = 320, make = async (def: any) => makeRenderer(await nodeHost(), def, { W, H, quality: 1 }), shot = async (r: any, t = 0) => { await r.still(t); return new Reader(r).grab() }
 const dir = path.join(home, 'media'); fs.mkdirSync(dir, { recursive: true })
 /** a grey card with a white dot at each eye and a black band below */
@@ -35,6 +35,13 @@ test('a photograph is itself on screen, whatever the look, and as points too', a
 test('a palette on one layer leaves the others alone and shows its own colours', async () => {
   const A = await media('b.png'), d = await shot(await make(scene({ duration: 1, look: { grain: 0, vignette: 0 }, layers: [group([picture(A)], { post: [palette({ ramp: [[0, [0, .4, .8]], [1, [0, .4, .8]]] })] })] }))), v = px(d, 90, 60)
   ;[0, 102, 204].forEach((c, i) => assert.ok(Math.abs(v[i] - c) < 5, `${v}`))
+})
+test('a picture as numbers, numbers as a picture, and as data of a field', async () => {
+  const A = await media('a.png'), s = { pin: 'eyes', at: [.1, .2], size: .8 }, see = toneOf(A, s), [x, y] = [.1 - .4, .2]
+  assert.ok(see(x, y) > .95 && Math.abs(see(x, y + .2) - 64 / 255) < .02 && see(9, 9) === 0, `${see(x, y)} ${see(x, y + .2)}`); assert.ok(toneOf(A, s, { soft: .3 })(x, y) < .6)
+  const m = mediaFrom({ width: 2, height: 1, data: new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 255, 255]) }), look = { grain: 0, vignette: 0 }, d = await shot(await make(scene({ duration: 1, look, params: { eye: f => placeOf(A, s, f)('eyeL') }, layers: [picture(m, { size: 4 })] })))
+  assert.deepEqual([px(d, 10, 160).map(v => v > 128), px(d, 170, 160).map(v => v > 128)], [[true, false, false], [false, false, true]])
+  const e = px(await shot(await make(scene({ duration: 1, look, layers: [field('col=DATA[D0+1u].xyz*f32(DN); a=1.;', { data: new Float32Array([9, 9, 9, 9, 0, 1, 0, 0]) })] }))), 90, 160); assert.ok(e[0] < 5 && e[1] > 200, `${e}`)
 })
 test('what was seen at one frame rate is read at another', () => {
   const face = (x: number) => ({ box: [x, 0, .1, .1], eyeL: [x, 0], eyeR: [x + .1, 0], nose: [x, 0], mouth: [x, 0] }) as any

@@ -2,7 +2,7 @@
 The `moon` command and the instance folder: names, defaults, overrides, driving the open studio. `moon help` lists every command.
 
 **Program and instance are separate.** The program is this repository; `moon install` links it as one command, `moon`. Everything you make lives in the instance, `~/MoonView` (created by itself at the first command):
-`scenes/` one file per film · `sounds/` music · `media/` pictures, videos, scans · `out/` films and stills · `moon.json` defaults · `.moon/` state of the studio.
+`scenes/` one file per film · `sounds/` music · `media/` pictures, videos, scans · `out/` films and stills, also in folders of your own (`out/chosen/iris.mp4` is still the film of `iris`) · `moon.json` defaults · `.moon/` state of the studio.
 Another instance: `moon init <dir>`, then `--home <dir>` or `MOON_HOME=<dir>`. The commands work the same from any folder.
 
 **Names.** `phasor` is `scenes/phasor.js` of the instance; something with a slash or `.js` is a path from where you are. `audio: { file: 'track.mp3' }` is looked up next to the scene, then in `sounds/`.
@@ -12,9 +12,11 @@ Results go to `out/<scene>.<ext>`, or `out/<scene>-16x9.<ext>` when the format i
 **Several at once**: `moon render phasor iris -f 9:16,16:9`.
 **Defaults**: `moon config mbps 12`, `moon config mbps default`. Keys: port quality fps crf mbps cache. Flags win over them.
 
+**To show and to judge**: `moon pack` puts every rendered film in `out/pack-films/` and in a zip: one page that opens anywhere, with sound, yes/maybe/no, notes, and a button that copies the verdict as text. `moon pack drafts=tata,fall done=marble,iris --title july` chooses films and divides them into chapters; `--size 0` keeps them as rendered. `--open`, or later `moon open pack-july`, shows it in the browser: a viewer that reads the page without its folder cannot play the films, and the page says so. Again on the same folder, only what changed is redone. `--one` makes a single file instead, `out/pack-july.html`, with the films inside the page (smaller: `--size 480`): nothing to unzip and nothing to lose, about 2 MB per film. The numbers in front of the names are the same in the page and in the verdict.
+
 **Films from several scenes**: `moon new trip --shots a,b,c`, then `moon cut trip …` (see `moon docs sequence`).
 
-**Pictures**: `moon media`, `moon media add|rm`, `moon look <file>`, `moon new x --picture photo.jpg` (see `moon docs media`).
+**Pictures**: `moon media`, `moon media add|rm`, `moon look <file>` (`--figure` cuts the people out, in a video frame by frame), `moon new x --picture photo.jpg` (see `moon docs media`).
 
 **Cache**: `.moon/cache` keeps solved diffusions and the frames of videos, the least used go beyond `moon config cache` GB (2; 0 = off). `moon cache clear` is always safe.
 

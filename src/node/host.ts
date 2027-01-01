@@ -23,6 +23,7 @@ registerHooks({ resolve: (s, c, next) => (s === 'moonview' ? { url: CORE, shortC
 
 // Skia keeps a single weight per aliased family: each weight also gets a family of its own ("Moon Mono 300"), and 400 comes last to be the plain one
 for (const w of [300, 500, 600, 400]) for (const name of [`Moon Mono ${w}`, 'Moon Mono']) GlobalFonts.registerFromPath(path.join(ROOT, `assets/fonts/inconsolata-latin-${w}-normal.woff2`), name)
+for (const [f, n] of [['main', 'Main'], ['italic', 'Italic'], ['big', 'Big']]) GlobalFonts.registerFromPath(path.join(ROOT, `assets/fonts/math-${f}.woff2`), `Moon Math ${n}`)
 
 let gpu: GPU, host: Host | null
 /** macOS kills GPU work that hogs the machine. `lost` tells which devices died, so that renders can resume on a new one. */

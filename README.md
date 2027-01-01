@@ -91,15 +91,19 @@ Da qui: `moon docs scene` spiega ogni campo, `moon docs forms` elenca le forme, 
 ```sh
 moon media add foto.jpg          # la copia in ~/MoonView/media
 moon look foto.jpg               # trova occhi, profondità, soggetto; in un video anche i punti che si muovono
+moon look clip.mp4 --figure      # ritaglia le persone, fotogramma per fotogramma
 moon new ritratto --picture foto.jpg
 ```
 
-`moon look` lavora tutto su questo computer; la prima volta scarica i modelli (circa 170 MB, liberi). Stampa un'immagine con quello che ha trovato: se gli occhi non sono precisi, `--eyes x,y,x,y` li mette a mano. Da lì in poi una scena può:
+`moon look` lavora tutto su questo computer; la prima volta scarica i modelli (circa 170 MB, liberi; altri 84 per `--figure`). Stampa un'immagine con quello che ha trovato: se gli occhi non sono precisi, `--eyes x,y,x,y` li mette a mano. Da lì in poi una scena può:
 
 - **allineare** due volti sugli occhi e passare dall'uno all'altro: tendina ferma a metà, iride in iride, dissolvenze scritte in WGSL
 - lavorare in **bianco e nero** come con un filtro davanti all'obiettivo, e dare a una foto **i toni di un'altra** (`like`)
 - fare di una foto **punti di luce** che prendono rilievo, ruotano, diventano un altro volto o una statua in 3D
 - **seguire** volti e punti in un video, con linee, etichette e finestre ingrandite
+- accendere una **figura riconosciuta**: illumina quello che ha intorno e si apre su un'altra scena (`flashlight`)
+- ridisegnare tutto come un **CRT**, con le linee che si alzano e si gonfiano dove c'è luce (`phosphor`), o con **datamoshing**, **1 bit** e **fukibokashi**, le sfumature delle stampe giapponesi
+- trovare e numerare le **macchie** di un video (`blobs`), e scrivere **formule** con i valori dal vivo (`h.math`)
 - ricolorare con le **palette**: `blueprint` `thermal` `spectral` `marble` e altre, o la tua
 
 `moon docs media` spiega tutto. Le immagini delle demo sono libere: autori e licenze in [`media/CREDITS.md`](media/CREDITS.md). Le fotografie del David sono di Jörg Bittner Unna, CC BY 3.0.
@@ -155,6 +159,7 @@ moon cut viaggio move 3 1
 | `moon render phasor iris -f 9:16,16:9` | esportare, anche più film e formati insieme; `--ext mov` o `gif`, `--scale 2` per il 4K, `--fps 60`, `-q 4` per la qualità massima |
 | `moon new film --shots a,b,c` · `cut` | montare un film da più scene |
 | `moon films` · `open` | cosa è stato renderizzato, riprodurlo |
+| `moon pack` | più film in una cartella e uno zip da guardare e giudicare, anche senza MoonView |
 | `moon status` · `stop` · `doctor` | cosa gira, chiudere lo studio, controllare l'installazione |
 | `moon config mbps 12` | preferenze: `port` `quality` `fps` `crf` `mbps` `cache` |
 | `moon cache` | i calcoli lunghi già fatti: `denoise` è lento solo la prima volta |

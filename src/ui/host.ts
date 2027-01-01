@@ -5,7 +5,8 @@ import { shrink } from '../core/media.ts'
 import { api } from './api.ts'
 
 export async function loadFonts() {
-  await Promise.all([300, 400, 500, 600].map(async w => { const f = new FontFace('Moon Mono', `url(/fonts/inconsolata-latin-${w}-normal.woff2)`, { weight: String(w) }); document.fonts.add(await f.load()) }))
+  const faces = [...[300, 400, 500, 600].map(w => new FontFace('Moon Mono', `url(/fonts/inconsolata-latin-${w}-normal.woff2)`, { weight: String(w) })), ...['Main', 'Italic', 'Big'].map(n => new FontFace(`Moon Math ${n}`, `url(/fonts/math-${n.toLowerCase()}.woff2)`))]
+  await Promise.all(faces.map(async f => document.fonts.add(await f.load())))
 }
 // ---- pictures: a scene recompiles at every keystroke that matters, so files and decoded pictures are kept until they change ----
 const got = new Map<string, Promise<ArrayBuffer>>(), seen = new WeakMap<ArrayBufferLike, Promise<Pixels>>(), small = new WeakMap<Pixels, Pixels[]>()

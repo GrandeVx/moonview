@@ -8,6 +8,7 @@ import { buildAudio, featIndex, STRIDE, FEAT_RATE, type AudioTrack } from './aud
 import { Hud } from './hud.ts'
 import { LOOK_WGSL } from './look.ts'
 import { onLayer } from './post/kit.ts'
+import { Spotter } from './blobs.ts'
 import type { Frame, LayerDef, LayerRT, LayerBase, PostDef, PostRT, SceneDef } from './types.ts'
 
 export interface Host {
@@ -80,7 +81,7 @@ export class Stack {
     const s = new Stack(); s.ctx = ctx; s.defs = defs.filter(Boolean)
     s.scratch = ctx.gpu.tex(ctx.W, ctx.H, 'rgba16float', 'scratch')
     s.rts = []
-    for (const d of s.defs) { // sequential: later layers may refer to earlier textures
+    for (const d of s.defs) { if (d.hidden && !d.name) throw new MoonError(`${d.kind}: a hidden layer needs a name, or nobody can read it`) // sequential: later layers may refer to earlier textures
       const own = d.name ? ctx.gpu.tex(ctx.W, ctx.H, 'rgba16float', d.name) : null
       s.own.push(own); if (d.name) ctx.setTex(d.name, own!)
       s.rts.push(await d.create(ctx))
@@ -100,6 +101,7 @@ export class Stack {
       await this.rts[i].render(ctx.enc, f, tex, target)
       const res = this.posts[i] ? this.posts[i]!.run(ctx, f, tex) : tex
       if (this.posts[i] && this.own[i] && res !== tex) ctx.enc.copyTextureToTexture({ texture: res }, { texture: tex }, [ctx.W, ctx.H])
+      if (d.hidden) continue
       ctx.gpu.write(this.us[i], new Float32Array([op, 0, 0, 0]))
       const c = this.comp.get(d.blend ?? 'add')!
       c.p.draw(ctx.enc, c.p.bind(res, this.us[i]), target, false)
@@ -121,10 +123,11 @@ export const layerOpacity = (d: LayerBase, f: Frame) => {
   return o
 }
 /** seconds of history needed by the effects inside a list of layers */
-const memoryOf = (ls: (LayerDef | null | undefined | false)[]) => Math.max(0, ...ls.flatMap(l => (l ? [l.memory ?? 0, ...(l.post ?? []).map(p => p?.memory ?? 0)] : [])))
+const mem = (d: { memory?: number | ((t: number) => number) } | null | undefined | false, t: number) => (d ? typeof d.memory === 'function' ? d.memory(t) : d.memory ?? 0 : 0)
+const memoryOf = (ls: (LayerDef | null | undefined | false)[], t: number) => Math.max(0, ...ls.flatMap(l => (l ? [mem(l, t), ...(l.post ?? []).map(p => mem(p, t))] : [])))
 /** Nest layers: composite them together, then apply `post`, `opacity`, `when`, `blend` to the result. */
 export function group(layers: LayerDef[], o: LayerBase = {}): LayerDef {
-  return { kind: 'group', blend: 'add', memory: memoryOf(layers), ...o, async create(ctx: Ctx) {
+  return { kind: 'group', blend: 'add', memory: t => memoryOf(layers, t), ...o, async create(ctx: Ctx) {
     const s = await Stack.make(ctx, layers)
     return { render: (_e, f, target) => s.render(f, target), ...(s.stateful ? { step: (_e: any, f: Frame) => s.step(f) } : {}), reset: () => s.reset(), resetPost: () => s.resetPost(), ...(s.readsBack ? { after: (f: Frame) => s.after(f) } : {}), dispose: () => s.dispose() }
   } }
@@ -140,7 +143,7 @@ export class Engine implements Renderer {
   private stack!: Stack; private hdr!: PostChain | null; private disp!: PostChain | null; private fin!: PostChain | null
   private scene!: GPUTexture; private graded!: GPUTexture; private comped!: GPUTexture; private hudTex?: GPUTexture; private canvas: any
   private look!: RasterProgram; private lookU: GPUBuffer; private hudP!: RasterProgram; private encode!: RasterProgram
-  private simN = 0; private cuts: number[]
+  private simN = 0; private spotter: Spotter | null = null; private cuts: number[]
 
   static async create(host: Host, def: SceneDef, o: EngineOpts) { const e = new Engine(host, def, o); await e.init(); return e }
   private constructor(host: Host, def: SceneDef, o: EngineOpts) {
@@ -159,7 +162,7 @@ export class Engine implements Renderer {
   at(t: number): Frame {
     const { def, W, H, fps, audio } = this
     const f: any = {
-      t, n: Math.round(t * fps), dt: 1 / fps, dur: def.duration, p: clamp(t / def.duration), fps, W, H, aspect: W / H, portrait: H > W, px: this.ctx.px, P: {}, audio, boxes: {}, source: this.o.source ?? '', cuts: this.cuts, at: (this.atFn ??= (t: number) => this.at(t)),
+      t, n: Math.round(t * fps), dt: 1 / fps, dur: def.duration, p: clamp(t / def.duration), fps, W, H, aspect: W / H, portrait: H > W, px: this.ctx.px, P: {}, stage: [0, 0, 1, 1], audio, boxes: {}, blobs: [], source: this.o.source ?? '', cuts: this.cuts, at: (this.atFn ??= (t: number) => this.at(t)),
       hit: (name: string, decay = 0.25) => { let s = 0; for (const e of audio.events) if (e.name === name && t >= e.t) s = Math.max(s, Math.exp(-(t - e.t) / decay)); return s },
       feat: (name: string, tt = t) => { const k = featIndex(name); if (k < 0) throw new MoonError(`unknown audio feature "${name}"`); const x = clamp(tt * FEAT_RATE, 0, audio.nFeat - 1), i = Math.floor(x), j = Math.min(i + 1, audio.nFeat - 1); return audio.feats[i * STRIDE + k] * (1 - x + i) + audio.feats[j * STRIDE + k] * (x - i) },
     }
@@ -187,6 +190,7 @@ export class Engine implements Renderer {
     const sp = (s: string) => (def.post ?? []).filter(p => p && p.space === s)
     const chain = async (s: string) => (sp(s).length ? PostChain.make(ctx, sp(s)) : null)
     this.hdr = await chain('hdr'); this.disp = await chain('display'); this.fin = await chain('final')
+    this.spotter = def.blobs ? await Spotter.make(ctx, def.blobs) : null
     this.look = await g.raster('look', [{ name: 't', as: 'tex' }, { name: 'L', as: 'uniform:array<vec4f,4>' }], LOOK_WGSL)
     this.encode = await g.raster('encode', [{ name: 't', as: 'tex' }], 'fn fs(xy:vec2f,uv:vec2f)->vec4f{ let n=h4(u32(xy.x)+u32(xy.y)*8192u,u32(G.misc.x)); return vec4f(textureLoad(t,vec2i(xy),0).rgb+(n.xyz+n.yzw-1.)*.7/255.,1.); }', 'rgba8unorm')
     if (def.hud) {
@@ -248,6 +252,7 @@ export class Engine implements Renderer {
     this.look.draw(ctx.enc, this.look.bind(lit, this.lookU), this.graded)
     let img = this.disp ? this.disp.run(ctx, f, this.graded) : this.graded
     if (this.stack.readsBack) { ctx.flush(); await this.stack.after(f) }
+    if (this.spotter) img = await this.spotter.run(f, img)
     if (def.hud) {
       const c = this.canvas.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, ctx.W, ctx.H); c.scale(ctx.px, ctx.px)
       const h = new Hud(c, f), css = (v: number[]) => `rgb(${v.map(x => Math.round(clamp(x) * 255)).join(',')})`
@@ -266,11 +271,11 @@ export class Engine implements Renderer {
 
   /** Render t as it would look in playback: prerolls enough history for feedback effects. */
   async still(t: number) {
-    const mem = Math.max(this.def.memory ?? 0, ...(this.def.post ?? []).map(p => p?.memory ?? 0), memoryOf(this.def.layers))
-    if (mem > 0) { const n = Math.ceil(Math.min(mem, t) * this.fps); this.resetPost(); for (let k = n; k > 0; k--) await this.frame(t - k / this.fps) }
+    const past = Math.max(this.def.memory ?? 0, this.def.blobs ? this.def.blobs.memory ?? 0.6 : 0, ...(this.def.post ?? []).map(p => mem(p, t)), memoryOf(this.def.layers, t))
+    if (past > 0) { const n = Math.ceil(Math.min(past, t) * this.fps); this.resetPost(); for (let k = n; k > 0; k--) await this.frame(t - k / this.fps) }
     return this.frame(t)
   }
-  private resetPost() { for (const c of [this.hdr, this.disp, this.fin]) c?.rts.forEach(r => r.reset?.()); this.stack.resetPost() }
+  private resetPost() { this.spotter?.reset(); for (const c of [this.hdr, this.disp, this.fin]) c?.rts.forEach(r => r.reset?.()); this.stack.resetPost() }
 
-  dispose() { this.stack.dispose(); for (const c of [this.hdr, this.disp, this.fin]) c?.dispose(); for (const x of [this.scene, this.graded, this.comped, this.hudTex, this.out, this.G, this.PB, this.lookU, ...this.bufs]) x?.destroy() }
+  dispose() { this.stack.dispose(); this.spotter?.dispose(); for (const c of [this.hdr, this.disp, this.fin]) c?.dispose(); for (const x of [this.scene, this.graded, this.comped, this.hudTex, this.out, this.G, this.PB, this.lookU, ...this.bufs]) x?.destroy() }
 }
