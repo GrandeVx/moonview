@@ -112,7 +112,7 @@ async function boot() {
   async function report(f: Fault) {
     let ln: number | undefined
     if (/dynamically imported module|Importing a module script failed/.test(f.message) || f.stack?.startsWith('SyntaxError')) { const d = await api.diagnose(name).catch(() => null); if (d && !d.ok) { f = { message: d.message }; ln = d.line } }
-    f = { ...f, message: f.message.replace(/The requested module '\S*src\/core\/index\.ts\S*'/, "'moonview'").replace(/\S*\/@fs\S*\/(scenes\/[^?'\s]+)\?n=\w+/g, '$1') }
+    f = { ...f, message: f.message.replace(/The requested module '\S*src\/core\/index\.[jt]s\S*'/, "'moonview'").replace(/\S*\/@fs\S*\/(scenes\/[^?'\s]+)\?n=\w+/g, '$1') }
     fault = f; faultAt = locate(f, ln); showFault(); chrome()
   }
   let gpuSeen = 0

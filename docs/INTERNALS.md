@@ -54,3 +54,7 @@ Right-handed, y up. Default camera at distance 3: the short side of the frame sp
 `npx tsc --noEmit` must stay clean. `./bin/moon.mjs still|sheet|strip|render|check <scene>`; look at the PNGs with your own eyes. Several agents share this tree: only edit files you own;
 scratch scenes go in `scenes/_scratch-<yourmodule>*.js` and must be deleted at the end. Don't commit.
 Style: dense, clear, small. JSDoc on every public option (it is the documentation the model reads). No new dependencies.
+
+## The npm package
+Node does not run TypeScript inside `node_modules`, so what is published is a copy of the repository made by `scripts/npm.mjs`: types blanked out (same lines and columns), `.ts` → `.js`, README images left out. The pictures of the demos are not in it either: `media/gallery.json` lists them with their sizes and checksums, and `findMedia` (`src/node/media.ts`) downloads one from the tag `v<version>` on GitHub, into `<instance>/.moon/gallery`, the first time a scene asks. `MOON_GALLERY=<url>` takes them from elsewhere.
+To publish: raise `version`, commit, `git tag v<version>`, push both, `npm run package`, `npm publish out/npm`. The root `package.json` stays `private` so that the TypeScript copy is never published by mistake.

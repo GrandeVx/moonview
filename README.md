@@ -53,7 +53,7 @@ What makes the loop work:
 
 ### How to ask
 
-With [Claude Code](https://claude.com/claude-code), open this folder: it finds the [`moonview` skill](.claude/skills/moonview/SKILL.md) by itself. With any other agent that can run commands, tell it to start from `moon docs craft` and `moon docs scene`. Then say what you have in mind:
+With [Claude Code](https://claude.com/claude-code), open `~/MoonView`: a note in there tells it where to start. In a clone of this repository it also finds the [`moonview` skill](.claude/skills/moonview/SKILL.md). With any other agent that can run commands, tell it to start from `moon docs craft` and `moon docs scene`. Then say what you have in mind:
 
 > *I keep thinking that a crowd is a fluid. Show me where it starts to flow.*
 
@@ -71,32 +71,41 @@ You need:
 - **A GPU.** Developed and tested on macOS with Apple Silicon; Windows and Linux have not been tested.
 - **For the studio, a browser with WebGPU**: a recent Chrome or Edge.
 
-ffmpeg comes with the dependencies.
+```sh
+npm install -g @grandevx/moonview
+moon doctor    # is everything in place?
+moon           # open the studio
+```
+
+The first command you run creates `~/MoonView`, where your projects will live, with the demos already inside. The photographs two of the demos use are downloaded the first time they are needed (16 MB). To have a look without installing: `npx @grandevx/moonview`.
+
+This is version 0.1, and experimental: names and options may still change.
+
+<details>
+<summary>From the source, to change the engine</summary>
 
 ```sh
 git clone https://github.com/GrandeVx/moonview
 cd moonview
 npm install
-./bin/moon.mjs install
+./bin/moon.mjs install    # makes this copy answer to `moon`, from any folder
 ```
 
-The last command makes `moon` available from any folder and creates `~/MoonView`, where your projects will live, with the demos already inside. Then:
+To update it: `git pull && npm install`. If you move the folder, run `install` again.
 
-```sh
-moon doctor    # is everything in place?
-moon           # open the studio
-```
+</details>
 
 <details>
-<summary>Updating, moving, uninstalling, and when something goes wrong</summary>
+<summary>Updating, uninstalling, and when something goes wrong</summary>
 
-- **Update**: `git pull && npm install` in the program's folder. Your projects are not touched.
-- **Move the program**: move the folder, then run `./bin/moon.mjs install` again.
-- **Uninstall**: `moon uninstall` removes the command and leaves `~/MoonView`.
+- **Update**: `npm install -g @grandevx/moonview@latest`. Your projects are not touched.
+- **Uninstall**: `npm uninstall -g @grandevx/moonview`, or `moon uninstall` if it came from the source. `~/MoonView` stays.
 
 | If you see | Then |
 |---|---|
-| `command not found: moon` | open a new terminal; if that is not enough, `install` prints the line to add to `~/.zshrc` |
+| `command not found: moon` | open a new terminal; from the source, `install` prints the line to add to `~/.zshrc` |
+| another program answers to `moon` | use `moonview`: it is the same command |
+| `ffmpeg is missing` | npm did not run the script that downloads it: `brew install ffmpeg`, or install again with `--allow-scripts=ffmpeg-static` |
 | `moon needs Node 24 or newer` | update Node |
 | the studio says WebGPU is missing | open the same address in Chrome |
 | a render slows down or stops | macOS takes the GPU away from long jobs; it resumes on its own. If it keeps happening, use `--quality 0.5` |
@@ -256,7 +265,7 @@ Your work lives in `~/MoonView`, apart from the program: `scenes/` one file per 
 
 ## Demo projects
 
-They are in [`scenes/`](scenes) as code, without the videos: `install` copies them into `~/MoonView`, to open, change and render. To get a clean copy back: `moon new iris-2 --template iris`.
+They are in [`scenes/`](scenes) as code, without the videos, and are copied into `~/MoonView` to open, change and render. To get a clean copy back: `moon new iris-2 --template iris`.
 
 | Scene | Idea |
 |---|---|
@@ -294,11 +303,14 @@ src/ui      the studio
 scenes      the demos
 docs/api    the reference, the same as moon docs
 test        npm test · npm run check
+scripts     the npm package: npm run package
 ```
 
 To extend the engine, start from [`docs/INTERNALS.md`](docs/INTERNALS.md). The picture at the top of this page is a scene too: [`docs/banner.js`](docs/banner.js).
 
-## Credits
+## Licence and credits
+
+The code is under the [MIT licence](LICENSE). Pictures and type keep their own:
 
 - **Pictures in the demos**: free to use, authors and licences in [`media/CREDITS.md`](media/CREDITS.md). The photographs of the David are by Jörg Bittner Unna, CC BY 3.0.
 - **Pictures on this page**: the works of Hokusai, Michelangelo, Klimt and Friedrich are in the public domain; the man on the hill is from a [video on Pexels](https://www.pexels.com/video/17968521/).

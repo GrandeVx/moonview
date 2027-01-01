@@ -10,46 +10,58 @@ header { position: sticky; top: 0; z-index: 2; background: #000; display: flex; 
 section { padding: 0 20px 28px } h2 { font: inherit; color: #7c7c7c; padding: 18px 0 10px }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 18px 10px }
 .tile { cursor: pointer; min-width: 0 } .shot { position: relative; aspect-ratio: 9/16; background: #060606; overflow: hidden } .shot > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover } .tile.no .shot { opacity: .28 }
-.cap { display: flex; justify-content: space-between; padding-top: 6px } .cap span:first-child { color: #d0d0d0 } .tile.yes .cap span:last-child { color: #fff }
-#view { position: fixed; inset: 0; z-index: 3; background: #000; display: grid; grid-template-columns: 1fr 340px }
+.cap { display: flex; justify-content: space-between; padding-top: 6px } .cap { gap: 8px } .cap span:first-child { color: #d0d0d0 } .cap span:last-child { white-space: nowrap } .tile.yes .cap span:last-child { color: #fff }
+#view { position: fixed; inset: 0; z-index: 3; background: #000; display: grid; grid-template-columns: 1fr 340px } #view.text { grid-template-columns: 1fr minmax(340px, 30vw) }
 #film { min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 16px } #film video { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; outline: none }
 #side { border-left: 1px solid #1a1a1a; padding: 18px 20px; display: flex; flex-direction: column; gap: 18px; min-height: 0; overflow: auto } #side h1 { font: 500 20px/26px M, ui-monospace, monospace; color: #fff }
 #lost { padding: 14px 20px; color: #000; background: #fff }
-#len, .keys { white-space: pre-wrap }
+#len, .keys, #about { white-space: pre-wrap } #about.text { color: #d0d0d0; user-select: text; -webkit-user-select: text }
 textarea { width: 100%; min-height: 120px; resize: vertical; background: none; border: 1px solid #1a1a1a; border-radius: 0; color: #d0d0d0; font: inherit; padding: 10px } textarea:focus { outline: none; border-color: #555 } textarea::placeholder { color: #7c7c7c }
 #bar { height: 11px; cursor: pointer; display: flex; align-items: center } #bar i { display: block; height: 1px; background: #fff; width: 0 } #bar::after { content: ''; flex: 1; height: 1px; background: #333 }
-@media (max-width: 760px) { #view { grid-template-columns: 1fr; grid-template-rows: 1fr auto } #film { padding: 0 } #side { border: 0; border-top: 1px solid #1a1a1a; gap: 12px; max-height: 46vh; padding-bottom: calc(16px + env(safe-area-inset-bottom)) } textarea { min-height: 60px; font-size: 16px } .grid { grid-template-columns: repeat(3, 1fr) } .keys { display: none } header, section { padding-left: 12px; padding-right: 12px } }
+@media (max-width: 760px) { #view, #view.text { grid-template-columns: 1fr; grid-template-rows: 1fr auto } #film { padding: 0 } #side { border: 0; border-top: 1px solid #1a1a1a; gap: 12px; max-height: 46vh; padding-bottom: calc(16px + env(safe-area-inset-bottom)) } textarea { min-height: 60px; font-size: 16px } .grid { grid-template-columns: repeat(3, 1fr) } .keys { display: none } header, section { padding-left: 12px; padding-right: 12px } }
 </style></head><body>
-<header><b id="title"></b><span id="count"></span><span class="gap"></span><span class="set" id="only"></span><button id="play">play all</button><button id="copy">copy the verdict</button></header>
+<header><b id="title"></b><span id="count"></span><span class="gap"></span><span class="set" id="order" hidden></span><span class="set" id="only"></span><button id="play">play all</button><button id="copy">copy the verdict</button></header>
 <p id="lost" hidden>The films are in the folder next to this page, and this viewer cannot reach them. Open index.html in Chrome or Safari (in the terminal: moon open <span></span>).</p>
 <main id="main"></main>
 <div id="view" hidden><div id="film"><video id="v" playsinline></video></div><div id="side">
   <div class="set"><button id="prev">←</button><button id="next">→</button><button id="mute">sound</button><button id="loop">loop</button><span class="gap"></span><button id="close">close</button></div>
-  <div><h1 id="name"></h1><div id="len"></div></div><p id="about"></p><div id="bar"><i></i></div>
+  <div><h1 id="name"></h1><div id="len"></div></div><div id="bar"><i></i></div><div class="set" id="say" hidden></div><p id="about"></p>
   <div class="set" id="marks"></div><textarea id="note" placeholder="what works, what does not"></textarea>
   <p class="keys">← → film    space pause
 1 yes   2 maybe   3 no
 m sound     esc close</p></div></div>
 <script>
 /*DATA*/
-const $ = id => document.getElementById(id), KEY = 'moon-pack:' + TITLE, V = $('v'), MARKS = ['yes', 'maybe', 'no']
+const $ = id => document.getElementById(id), KEY = 'moon-pack:' + TITLE, V = $('v'), TEXTS = FILMS.some(f => f.text), LANGS = [...new Set(FILMS.flatMap(f => Object.keys(f.text || {})))], MARKS = TEXTS ? ['posted'] : ['yes', 'maybe', 'no']
 let said = {}; try { said = JSON.parse(localStorage.getItem(KEY)) || {} } catch {}
 const made = [], srcOf = f => { // a film inside the page becomes a file of the browser the first time it is wanted
   if (!ONE) return f.src; const i = FILMS.indexOf(f), e = $('f' + i); if (made[i] || !e) return made[i] || ''
   const s = atob(e.textContent), b = new Uint8Array(s.length); for (let j = 0; j < s.length; j++) b[j] = s.charCodeAt(j); return (made[i] = URL.createObjectURL(new Blob([b], { type: 'video/mp4' })))
-}, num = f => String(FILMS.indexOf(f) + 1).padStart(2, '0')
+}, num = f => f.code || String(FILMS.indexOf(f) + 1).padStart(2, '0'), called = f => f.title || f.name
+let lang = LANGS[0], turn = false // turn: in the order they are published
 let at = -1, only = '', running = false, loop = true
-const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(said)) } catch {} }, of = f => (said[f.name] ||= {}), shown = () => FILMS.filter(f => !only || (only === 'to see' ? !of(f).mark : of(f).mark === only))
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(said)) } catch {} }, of = f => (said[f.name] ||= {}), shown = () => FILMS.filter(f => !only || (only === 'to see' || only === 'to post' ? !of(f).mark : of(f).mark === only)).sort((a, b) => (turn ? (a.post ?? 1e9) - (b.post ?? 1e9) : 0))
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
 $('title').textContent = TITLE
-for (const k of ['', 'yes', 'maybe', 'no', 'to see']) { const b = el('button', '', k || 'all'); b.onclick = () => { only = k; draw() }; b.dataset.k = k; $('only').append(b) }
+for (const k of TEXTS ? ['', 'to post', 'posted'] : ['', 'yes', 'maybe', 'no', 'to see']) { const b = el('button', '', k || 'all'); b.onclick = () => { only = k; draw() }; b.dataset.k = k; $('only').append(b) }
 for (const k of MARKS) { const b = el('button', '', k); b.dataset.k = k; b.onclick = () => mark(k); $('marks').append(b) }
+const copied = async (b, text) => {
+  try { await navigator.clipboard.writeText(text) } catch { const t = el('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove() }
+  const was = b.dataset.was ||= b.textContent; b.textContent = 'copied'; setTimeout(() => (b.textContent = was), 1400)
+}
+if (TEXTS) {
+  $('view').classList.add('text'); $('about').classList.add('text'); $('say').hidden = false; $('note').hidden = true; $('copy').textContent = 'copy every caption'; $('view').querySelector('.keys').textContent = '← → film    space pause\nc copy the caption   1 posted\nm sound     esc close'
+  if (LANGS.length > 1) for (const l of LANGS) { const b = el('button', '', l); b.dataset.l = l; b.onclick = () => { lang = l; side() }; $('say').append(b) }
+  const b = el('button', 'on', 'copy the caption'); b.id = 'take'; b.onclick = () => copied(b, FILMS[at].text?.[lang] || ''); $('say').append(el('span', 'gap'), b)
+  if (FILMS.some(f => f.post)) { $('order').hidden = false; for (const k of ['by series', 'by turn']) { const b = el('button', '', k); b.dataset.k = k; b.onclick = () => { turn = k === 'by turn'; draw() }; $('order').append(b) } }
+}
 function draw() {
-  const list = shown(); $('main').replaceChildren(); $('count').textContent = `${FILMS.length} films, ${FILMS.filter(f => of(f).mark).length} judged`; for (const b of $('only').children) b.classList.toggle('on', b.dataset.k === only)
-  for (const c of [...new Set(list.map(f => f.chapter))]) {
+  for (const b of $('order').children) b.classList.toggle('on', (b.dataset.k === 'by turn') === turn)
+  const list = shown(); $('main').replaceChildren(); $('count').textContent = `${FILMS.length} films, ${FILMS.filter(f => of(f).mark).length} ${TEXTS ? 'posted' : 'judged'}`; for (const b of $('only').children) b.classList.toggle('on', b.dataset.k === only)
+  for (const c of turn ? (list.length ? [null] : []) : [...new Set(list.map(f => f.chapter))]) {
     const s = el('section'), g = el('div', 'grid'); if (c) s.append(el('h2', '', c)); else s.append(el('h2', '', ' ')); s.append(g)
-    for (const f of list.filter(f => f.chapter === c)) {
-      const t = el('div', 'tile ' + (of(f).mark || '')), shot = el('div', 'shot'), img = el('img'), cap = el('div', 'cap'); t.tabIndex = 0; img.src = f.poster; img.alt = f.about || f.name; img.loading = 'lazy'; shot.append(img); cap.append(el('span', '', `${num(f)} ${f.name}`), el('span', '', of(f).mark || `${Math.round(f.dur)} s`)); t.append(shot, cap); g.append(t)
+    for (const f of list.filter(f => c === null || f.chapter === c)) {
+      const t = el('div', 'tile ' + (of(f).mark || '')), shot = el('div', 'shot'), img = el('img'), cap = el('div', 'cap'); t.tabIndex = 0; img.src = f.poster; img.alt = f.about || f.name; img.loading = 'lazy'; shot.append(img); cap.append(el('span', '', `${turn && f.post ? `${f.post}. ` : ''}${num(f)} ${called(f)}`), el('span', '', of(f).mark || `${Math.round(f.dur)} s`)); t.append(shot, cap); g.append(t)
       t.onclick = () => open(f); t.onkeydown = e => { if (e.key === 'Enter') open(f) }
       if (matchMedia('(hover: hover)').matches) { let p; t.onmouseenter = () => { p = el('video'); p.muted = p.loop = p.playsInline = true; p.src = srcOf(f); p.oncanplay = () => shot.append(p); p.play().catch(() => {}) }; t.onmouseleave = () => { p?.remove(); p?.removeAttribute('src'); p?.load(); p = null } }
     }
@@ -57,7 +69,7 @@ function draw() {
   }
   if (!list.length) $('main').append(el('section', '', 'nothing here'))
 }
-function side() { const f = FILMS[at], s = of(f); $('name').textContent = `${num(f)} ${f.name}`; $('len').textContent = `${f.dur.toFixed(1)} s   ${at + 1} of ${FILMS.length}${f.chapter ? '   ' + f.chapter : ''}`; $('about').textContent = f.about; $('note').value = s.note || ''; for (const b of $('marks').children) b.classList.toggle('on', b.dataset.k === s.mark); $('mute').classList.toggle('on', !V.muted); $('loop').classList.toggle('on', loop && !running) }
+function side() { const f = FILMS[at], s = of(f); $('name').textContent = `${num(f)} ${called(f)}`; $('len').textContent = `${f.dur.toFixed(1)} s   ${TEXTS ? (f.post ? `turn ${f.post} of ${FILMS.filter(x => x.post).length}` : f.name) : `${at + 1} of ${FILMS.length}`}${f.chapter ? (TEXTS ? '\n' : '   ') + f.chapter : ''}`; $('about').textContent = f.text?.[lang] || f.about; for (const b of $('say').querySelectorAll('[data-l]')) b.classList.toggle('on', b.dataset.l === lang); $('note').value = s.note || ''; for (const b of $('marks').children) b.classList.toggle('on', b.dataset.k === s.mark); $('mute').classList.toggle('on', !V.muted); $('loop').classList.toggle('on', loop && !running) }
 function open(f, all) { at = FILMS.indexOf(f); running = !!all; $('view').hidden = false; V.loop = loop && !running; V.poster = f.poster; V.src = srcOf(f); V.play().catch(() => {}); side() }
 function close() { $('view').hidden = true; running = false; V.pause(); V.removeAttribute('src'); V.load(); draw() }
 function step(d, all = running) { const l = shown().length ? shown() : FILMS, i = l.indexOf(FILMS[at]); let n = i < 0 ? l.find(f => FILMS.indexOf(f) > at) : l[i + d]; if (n) open(n, all); else if (all) close() }
@@ -66,14 +78,13 @@ V.onended = () => { if (running) step(1, true) }; V.onclick = () => (V.paused ? 
 $('bar').onclick = e => { const r = $('bar').getBoundingClientRect(); V.currentTime = (e.clientX - r.left) / r.width * V.duration }
 $('note').oninput = () => { of(FILMS[at]).note = $('note').value; keep() }
 $('prev').onclick = () => step(-1); $('next').onclick = () => step(1); $('close').onclick = close; $('mute').onclick = () => { V.muted = !V.muted; side() }; $('loop').onclick = () => { loop = running ? true : !loop; running = false; V.loop = loop; side() }; $('play').onclick = () => { const l = shown(); if (l.length) open(l[0], true) }
-$('copy').onclick = async () => {
-  const line = f => { const s = of(f); return `${num(f)} ${f.name}: ${s.mark || 'not judged'}${s.note?.trim() ? `. ${s.note.trim().replace(/\s*\n\s*/g, ' / ')}` : ''}` }, text = FILMS.filter(f => of(f).mark || of(f).note?.trim()).map(line).join('\n') || 'nothing judged yet'
-  try { await navigator.clipboard.writeText(text) } catch { const t = el('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove() }
-  $('copy').textContent = 'copied'; setTimeout(() => ($('copy').textContent = 'copy the verdict'), 1400)
+$('copy').onclick = () => {
+  const line = f => { const s = of(f); return `${num(f)} ${f.name}: ${s.mark || 'not judged'}${s.note?.trim() ? `. ${s.note.trim().replace(/\s*\n\s*/g, ' / ')}` : ''}` }
+  copied($('copy'), TEXTS ? shown().map(f => f.text?.[lang] || '').filter(Boolean).join('\n\n\n') : FILMS.filter(f => of(f).mark || of(f).note?.trim()).map(line).join('\n') || 'nothing judged yet')
 }
 addEventListener('keydown', e => {
   if ($('view').hidden) return; if (e.target === $('note')) { if (e.key === 'Escape') $('note').blur(); return } if (e.metaKey || e.ctrlKey || e.altKey) return
-  const go = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), Escape: close, ' ': () => (V.paused ? V.play() : V.pause()), 1: () => mark('yes'), 2: () => mark('maybe'), 3: () => mark('no'), m: () => $('mute').click() }[e.key]; if (go) { e.preventDefault(); go() }
+  const go = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), Escape: close, ' ': () => (V.paused ? V.play() : V.pause()), 1: () => mark(MARKS[0]), 2: () => MARKS[1] && mark(MARKS[1]), 3: () => MARKS[2] && mark(MARKS[2]), c: () => TEXTS && $('take').click(), m: () => $('mute').click() }[e.key]; if (go) { e.preventDefault(); go() }
 })
 if (!ONE) { const v = el('video'); v.muted = true; v.preload = 'metadata'; v.onerror = () => { $('lost').querySelector('span').textContent = FOLDER; $('lost').hidden = false }; if (FILMS[0]) v.src = FILMS[0].src }
 draw()

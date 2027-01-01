@@ -16,7 +16,9 @@ import type { Host } from '../core/engine.ts'
 
 Object.assign(globalThis, globals, { moonMedia: nodeMedia })
 export { ROOT }
-export const FFMPEG = ffmpegPath as unknown as string
+// npm can refuse to run the script that downloads ffmpeg: then the one of the system is used
+export const FFMPEG = existsSync(ffmpegPath as unknown as string ?? '') ? (ffmpegPath as unknown as string) : 'ffmpeg'
+export const NO_FFMPEG = `ffmpeg is missing: npm did not run the script that downloads it. Install it on the system (brew install ffmpeg), or repeat: npm install -g --allow-scripts=ffmpeg-static @grandevx/moonview`
 const CORE = pathToFileURL(path.join(ROOT, 'src/core/index.ts')).href
 // any scene file, anywhere on disk, can `import … from 'moonview'`
 registerHooks({ resolve: (s, c, next) => (s === 'moonview' ? { url: CORE, shortCircuit: true } : next(s, c)) })
@@ -57,7 +59,7 @@ export function run(cmd: string, args: string[], input?: Uint8Array): Promise<Bu
   return new Promise((ok, no) => {
     const p = spawn(cmd, args), out: Buffer[] = []; let err = ''
     p.stdout.on('data', d => out.push(d)); p.stderr.on('data', d => (err += d))
-    p.on('error', no); p.on('close', c => (c ? no(new Error(err.trim() || `${cmd} exited ${c}`)) : ok(Buffer.concat(out))))
+    p.on('error', (e: any) => no(e.code === 'ENOENT' && cmd === FFMPEG ? new MoonError(NO_FFMPEG) : e)); p.on('close', c => (c ? no(new Error(err.trim() || `${cmd} exited ${c}`)) : ok(Buffer.concat(out))))
     if (input) p.stdin.end(input)
   })
 }

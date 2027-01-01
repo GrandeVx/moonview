@@ -116,6 +116,7 @@ export const command = () => onPath().map(d => path.join(d, 'moon')).find(p => f
 /** put `moon` on the PATH as a link to this program */
 export function install(): { link: string; onPath: boolean } {
   const have = command(); if (have) return { link: have, onPath: true }
+  if (BIN.split(path.sep).includes('_npx')) throw new MoonError('this copy was fetched by npx and npm may delete it: npm install -g @grandevx/moonview puts the moon command in place')
   const other = onPath().map(d => path.join(d, 'moon')).find(p => fs.existsSync(p)); if (other) throw new MoonError(`another program already answers to "moon": ${other}`)
   const local = path.join(os.homedir(), '.local/bin'), ok = (d: string) => { try { fs.accessSync(d, fs.constants.W_OK); return true } catch { return false } }
   const dir = [local, '/opt/homebrew/bin', '/usr/local/bin'].find(d => onPath().includes(d) && ok(d)) ?? local, link = path.join(dir, 'moon')

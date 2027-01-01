@@ -15,9 +15,29 @@ export const kindOf = (f: string) => (Object.keys(KINDS) as (keyof typeof KINDS)
 const isFile = (p: string) => { try { return fs.statSync(p).isFile() } catch { return false } }
 /** next to `base`, in media/, or a path; last, the pictures that come with MoonView */
 export function mediaFile(file: string, base = dirs().scenes): string {
-  const f = file.replace(/^~(?=\/|$)/, os.homedir()), p = [path.resolve(base, f), path.join(dirs().media, f), path.join(ROOT, 'media', f)].find(isFile)
+  const f = file.replace(/^~(?=\/|$)/, os.homedir()), p = [path.resolve(base, f), path.join(dirs().media, f), path.join(ROOT, 'media', f), path.join(fetched(), f)].find(isFile)
   if (!p) throw new MoonError(`media not found: ${file}   (moon media lists what is in ${dirs().media}, moon media add <file> puts more there)`)
   if (!kindOf(p)) throw new MoonError(`${file}: not a picture, video or 3D scan`); return p
+}
+// ---- the pictures of the demos. In the repository they are in media/; the npm package only carries their list (scripts/npm.mjs), and each one is downloaded the first time a scene asks for it
+interface Remote { version: string; from: string; files: Record<string, { size: number; depth: boolean; cut: boolean; faces?: number; /** path from media/ → sha256 */ parts: Record<string, string> }> }
+const LIST = path.join(ROOT, 'media/gallery.json'), fetched = () => path.join(dirs().state, 'gallery')
+let list: Remote | null | undefined; const remote = () => (list === undefined ? (list = isFile(LIST) ? JSON.parse(fs.readFileSync(LIST, 'utf8')) as Remote : null) : list), coming = new Map<string, Promise<void>>()
+async function bring(file: string) {
+  const r = remote()!, dir = fetched()
+  for (const [part, sum] of Object.entries(r.files[file].parts)) { // the file itself is the last one: when it is there, so is the rest
+    const to = path.join(dir, part), url = `${process.env.MOON_GALLERY ?? r.from}/${part}`, fail = (why: string) => new MoonError(`${file} comes with the demos and is downloaded the first time it is used: ${why}   (${url})`)
+    const a = await fetch(url, { signal: AbortSignal.timeout(120e3) }).catch(e => { throw fail(e.cause?.code ?? e.message) }); if (!a.ok) throw fail(`the server answered ${a.status}`)
+    const b = Buffer.from(await a.arrayBuffer()); if (createHash('sha256').update(b).digest('hex') !== sum) throw fail('what arrived is not the file that was expected')
+    fs.mkdirSync(path.dirname(to), { recursive: true }); const tmp = `${to}.${process.pid}.tmp`; fs.writeFileSync(tmp, b); fs.renameSync(tmp, to)
+  }
+}
+/** like mediaFile; a picture of the demos that is not here yet is downloaded */
+export async function findMedia(file: string, base?: string): Promise<string> {
+  try { return mediaFile(file, base) } catch (e) {
+    if (!Object.hasOwn(remote()?.files ?? {}, file)) throw e
+    let c = coming.get(file); if (!c) { c = bring(file).finally(() => coming.delete(file)); coming.set(file, c) } await c; return mediaFile(file, base)
+  }
 }
 /** what `moon look` learned about a file is kept beside it, in .look/ */
 export const lookFile = (p: string, what: 'json' | 'depth.png' | 'cut.png' | 'cut.pack') => path.join(path.dirname(p), '.look', `${path.basename(p)}.${what}`)
@@ -51,15 +71,17 @@ export function infoOf(p: string) {
 export const near = { dir: undefined as string | undefined }
 export const nodeMedia: MediaHost = {
   async read(file, o) {
-    const p = mediaFile(file, near.dir), i = infoOf(p), side = async (f: string, on: number) => (on ? buf(await fs.promises.readFile(f)) : undefined)
+    const p = await findMedia(file, near.dir), i = infoOf(p), side = async (f: string, on: number) => (on ? buf(await fs.promises.readFile(f)) : undefined)
     return { ...i, bytes: buf(i.pack ? await packVideo(p, o) : await fs.promises.readFile(p)), depth: await side(lookFile(p, 'depth.png'), i.depth), cut: await side(cutFile(p), i.cut) }
   },
   decode, resize,
 }
 
-export interface MediaInfo { file: string; kind: string; size: number; mtime: number; faces?: number; depth: boolean; cut: boolean; /** it comes with MoonView */ gallery?: boolean }
+export interface MediaInfo { file: string; kind: string; size: number; mtime: number; faces?: number; depth: boolean; cut: boolean; /** it comes with MoonView */ gallery?: boolean; /** and has not been downloaded yet */ away?: boolean }
 export function listMedia(): MediaInfo[] {
-  const own = listIn(dirs().media), G = path.join(ROOT, 'media'); return [...own, ...(G === dirs().media ? [] : listIn(G).filter(g => !own.some(o => o.file === g.file)).map(g => ({ ...g, gallery: true })))]
+  const own = listIn(dirs().media), G = path.join(ROOT, 'media'); if (G === dirs().media) return own
+  const here = [...listIn(G), ...listIn(fetched())], away = Object.entries(remote()?.files ?? {}).filter(([f]) => !here.some(h => h.file === f)).map(([file, { parts, ...x }]) => ({ file, kind: kindOf(file)!, mtime: 0, ...x, away: true }))
+  return [...own, ...[...here, ...away].filter(g => !own.some(o => o.file === g.file)).map(g => ({ ...g, gallery: true })).sort((a, b) => a.file.localeCompare(b.file))]
 }
 function listIn(d: string): MediaInfo[] {
   if (!fs.existsSync(d)) return []

@@ -11,7 +11,7 @@ import { createServer as createVite, parseSync, type Plugin, type ViteDevServer 
 import { FORMATS, MoonError } from '../core/index.ts'
 import { ROOT } from './root.ts'
 import * as Cache from './cache.ts'
-import { cutFile, infoOf, kindOf, listMedia, lookFile, mediaFile, freeName, packVideo } from './media.ts'
+import { cutFile, infoOf, kindOf, listMedia, lookFile, findMedia, freeName, packVideo } from './media.ts'
 import { ensure, soundFile, claim, release, posters, discard, rename, outputs } from './home.ts'
 
 const { home: HOME, scenes: SCENES, out: OUT, media: MEDIAS } = ensure()
@@ -19,6 +19,7 @@ const UI = path.join(ROOT, 'src/ui'), CORE = path.join(ROOT, 'src/core')
 const MIME: Record<string, string> = { jpeg: 'image/jpeg', webp: 'image/webp', avif: 'image/avif', html: 'text/html; charset=utf-8', css: 'text/css', svg: 'image/svg+xml', woff2: 'font/woff2', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', mp4: 'video/mp4', mov: 'video/quicktime', wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg', aif: 'audio/aiff', aiff: 'audio/aiff' }
 const extOf = (f: string) => path.extname(f).slice(1).toLowerCase()
 
+const writable = (d: string) => { try { fs.accessSync(d, fs.constants.W_OK); return true } catch { return false } }
 class Http extends Error { status: number; constructor(status: number, m: string) { super(m); this.status = status } }
 
 /** a bare file name inside `dir`, never a path; symlinks may not lead out of it */
@@ -157,7 +158,7 @@ export async function serve(o: { port?: number; scene?: string }) {
   })
   const queue = new Queue(() => { push('jobs', queue.jobs) })
   vite = await createVite({
-    configFile: false, root: UI, cacheDir: path.join(ROOT, 'node_modules/.vite-moon'), logLevel: 'error', clearScreen: false, appType: 'custom', publicDir: false,
+    configFile: false, root: UI, cacheDir: path.join(writable(path.join(ROOT, 'node_modules')) ? path.join(ROOT, 'node_modules') : path.join(HOME, '.moon'), '.vite-moon'), logLevel: 'error', clearScreen: false, appType: 'custom', publicDir: false,
     resolve: { alias: { moonview: path.join(CORE, 'index.ts') } }, plugins: [scenePlugin()],
     server: { middlewareMode: true, hmr: false, ws: false, fs: { allow: [ROOT, HOME] }, watch: { ignored: ['**/out/**', '**/*.tmp'] } },
     optimizeDeps: { entries: [], include: ['@codemirror/state', '@codemirror/view', '@codemirror/lang-javascript', '@codemirror/commands', '@codemirror/search', '@codemirror/language', '@codemirror/autocomplete', '@lezer/highlight', '@lezer/common'] },
@@ -228,9 +229,9 @@ export async function serve(o: { port?: number; scene?: string }) {
         try { await vite.environments.client.transformRequest(`/@fs${p}?n=d${Date.now()}`); return { ok: true } } catch (e: any) { return { ok: false, message: String(e.message).replaceAll(HOME + '/', '').replaceAll(ROOT + '/', '').replace(/\x1b\[[0-9;]*m/g, ''), line: e.loc?.line, column: e.loc?.column } }
       }
       case 'GET audio': { const f = url.searchParams.get('file') ?? ''; if (!(MIME[extOf(f)] ?? '').startsWith('audio/') && !['mp4', 'mov'].includes(extOf(f))) throw new Http(400, 'not an audio file'); return sendFile(req, res, soundFile(f, SCENES)) }
-      case 'GET media-info': return infoOf(mediaFile(url.searchParams.get('file') ?? '', SCENES))
+      case 'GET media-info': return infoOf(await findMedia(url.searchParams.get('file') ?? '', SCENES))
       case 'GET media': {
-        const g = url.searchParams, p = mediaFile(g.get('file') ?? '', SCENES), part = g.get('part'), n = (k: string) => (g.has(k) ? Number(g.get(k)) : undefined)
+        const g = url.searchParams, p = await findMedia(g.get('file') ?? '', SCENES), part = g.get('part'), n = (k: string) => (g.has(k) ? Number(g.get(k)) : undefined)
         if (part === 'depth' || part === 'cut') return sendFile(req, res, part === 'cut' ? cutFile(p) : lookFile(p, 'depth.png'))
         if (kindOf(p) !== 'video') return sendFile(req, res, p)
         const b = await packVideo(p, { size: n('size'), fps: n('fps'), from: n('from'), dur: n('dur') }); res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': b.length }); res.end(b); return

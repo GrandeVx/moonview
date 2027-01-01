@@ -6,7 +6,7 @@ import { createCanvas, loadImage, ImageData } from '@napi-rs/canvas'
 import { FORMATS, MoonError } from '../core/index.ts'
 import type { Renderer } from '../core/engine.ts'
 import { createRenderer } from '../core/sequence.ts'
-import { nodeHost, FFMPEG, loadScene, lost } from './host.ts'
+import { nodeHost, FFMPEG, NO_FFMPEG, loadScene, lost } from './host.ts'
 import { soundFile } from './home.ts'
 
 export interface Opts { format?: string; scale?: number; quality?: number; fps?: number
@@ -109,7 +109,7 @@ export async function renderVideo(r: Renderer, o: VideoOpts) {
   args.push('-t', String(total / r.fps), part)
   const ff = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'] }); let err = ''; process.once('exit', clean)
   ff.stderr.on('data', d => (err += d)); ff.stdin.on('error', () => {})
-  const closed = new Promise<void>((ok, no) => ff.on('close', c => (c ? no(new Error(`ffmpeg: ${err.trim()}`)) : ok()))); closed.catch(() => {})
+  const closed = new Promise<void>((ok, no) => ff.on('error', (e: any) => no(e.code === 'ENOENT' ? new MoonError(NO_FFMPEG) : e)).on('close', c => (c ? no(new Error(`ffmpeg: ${err.trim()}`)) : ok()))); closed.catch(() => {})
   const t0 = performance.now()
   let done = n0 // frames safely handed to the encoder
   const put = async (px: Buffer) => { done++; if (!ff.stdin.write(px)) await Promise.race([new Promise(ok => ff.stdin.once('drain', ok)), closed]) }

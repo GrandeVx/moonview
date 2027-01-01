@@ -1,14 +1,21 @@
 {
-  "name": "moonview",
+  "name": "@grandevx/moonview",
   "version": "0.1.0",
   "private": true,
-  "description": "Mathematics in, moving light out. A headless WebGPU engine for generative film.",
+  "description": "Mathematics in, moving light out. A generative film engine made for AI agents: scenes as code, a command line, a studio.",
+  "keywords": ["generative-art", "creative-coding", "webgpu", "wgsl", "math", "visualization", "animation", "audio-visual", "video", "ai-agents", "cli"],
+  "author": "GrandeVx",
+  "license": "MIT",
+  "homepage": "https://github.com/GrandeVx/moonview#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/GrandeVx/moonview.git" },
+  "bugs": "https://github.com/GrandeVx/moonview/issues",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "bin": {
-    "moon": "./bin/moon.mjs"
+    "moon": "./bin/moon.mjs",
+    "moonview": "./bin/moon.mjs"
   },
   "exports": {
     ".": "./src/core/index.ts"
@@ -17,7 +24,8 @@
     "moon": "node bin/moon.mjs",
     "ui": "node bin/moon.mjs ui",
     "check": "tsc --noEmit",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "package": "node scripts/npm.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
