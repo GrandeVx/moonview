@@ -14,8 +14,8 @@
     "node": ">=24"
   },
   "bin": {
-    "moon": "./bin/moon.mjs",
-    "moonview": "./bin/moon.mjs"
+    "moon": "bin/moon.mjs",
+    "moonview": "bin/moon.mjs"
   },
   "exports": {
     ".": "./src/core/index.ts"
