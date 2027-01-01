@@ -2,20 +2,76 @@
 
 # MoonView
 
-Matematica in ingresso, luce in movimento in uscita. Un motore grafico per film generativi: scrivi una scena in JavaScript, la vedi dal vivo, la esporti come video per i social, con il suo suono. Tutto si può fare **da terminale**, quindi anche da un modello; lo studio è uno strato sopra lo stesso motore.
+**An environment where mathematics becomes something you can see.**
 
-[Installazione](#installazione) · [Primo film](#il-primo-film) · [Foto e video](#foto-video-e-scansioni-3d) · [Studio](#lo-studio) · [Comandi](#i-comandi) · [Demo](#i-progetti-demo) · [Per un modello](#per-un-modello) · [Come funziona](#come-funziona)
+Mathematics sits underneath everything: the curl of a wave, the light on a pearl, the way a crowd moves, a chord. Usually it stays on the page. MoonView starts from a simple thought: if mathematics describes the world, it can also be used to take the world apart, change it, and turn it into art.
 
-![L'elenco dei progetti](assets/readme/projects.jpg)
+You bring an idea. An AI model finds the mathematics in it, writes it as a scene, looks at the result, and keeps working until it is a film with its own sound. MoonView is the engine, the command line and the studio that make this possible: a place to experiment.
 
-## Installazione
+![Four films: Hokusai's wave drawn by circles, the field between two fingers, Klimt's Kiss as a tree of tiles, the Hopf fibration](assets/readme/studies.webp)
 
-Servono:
-- **Node 24 o più recente** (`node --version`). Su Mac: `brew install node`.
-- **Una GPU.** Sviluppato e provato su macOS con Apple Silicon; Windows e Linux non sono stati provati.
-- **Per lo studio, un browser con WebGPU**: Chrome o Edge aggiornati.
+[The idea](#the-idea) · [Made for agents](#made-for-agents) · [Install](#install) · [First film](#your-first-film) · [What it can do](#what-it-can-do) · [Studio](#the-studio) · [Commands](#commands) · [Demos](#demo-projects) · [How it works](#how-it-works)
 
-ffmpeg non va installato: arriva con le dipendenze.
+## The idea
+
+Take Hokusai's wave. Any outline, however intricate, is a sum of circles turning at different speeds: this is Fourier's discovery. Four circles give a clumsy bump. With a hundred and seventy-four, the claws of foam are there. Then the camera moves, and the same curve is unrolled in time.
+
+![The wave; four circles; 174 circles; the same curve unrolled in time](assets/readme/wave.jpg)
+
+The formula on screen is not a caption: it is the one drawing the picture, and its numbers are the values of that very frame. This is the rule behind what is made here: **the mathematics is real, and you can watch it work.**
+
+Every film starts from a question:
+
+| The thought | The mathematics in it | What you see |
+|---|---|---|
+| Is a wave made of circles? | Fourier series: $`z(t)=\sum_k c_k\,e^{2\pi i f_k t}`$ | wheels turning on wheels draw Hokusai's wave |
+| What is in the gap between two fingers? | the field between two opposite charges: $`E_0 \propto 1/d`$ | Michelangelo's hands come closer until the air sparks |
+| How few squares does a kiss need? | a tree that splits only where colour varies: $`\sigma^2(Q)`$ | Klimt's gold becomes a city of tiles |
+| Could you walk into a painting? | perspective, undone: $`x'=f\,X/Z`$ | Raphael's *School of Athens* opens into a corridor |
+| Does the starry night really flow? | structure tensor and energy spectrum: $`E(k)\propto k^{-5/3}`$ | brush strokes become a current, then are weighed against a real fluid |
+
+These are studies made with MoonView on paintings in the public domain. The scenes included in this repository are in [Demo projects](#demo-projects).
+
+## Made for agents
+
+MoonView is designed for a model to use and a person to direct. A model does not need sliders: it can write mathematics, run a command and look at a picture. So everything here is a text file and a command, and anything the studio does can be done from the terminal.
+
+```mermaid
+flowchart LR
+  A(["your thought"]) --> B["find the<br/>mathematics"] --> C["write<br/>the scene"] --> D["render<br/>a few frames"] --> E{"look and<br/>listen"}
+  E -- "not yet" --> C
+  E -- "yes" --> F(["film"])
+```
+
+What makes the loop work:
+
+- **It can see.** `moon still`, `moon sheet` and `moon strip` turn a film into pictures the model can open: one instant, the whole story, the motion.
+- **It can hear.** `moon listen` describes the sound in text: levels, tempo, events, even the figure it draws.
+- **It can correct itself.** `moon check` points to the line of an error and measures exposure. `--set k=0.5` tries a value without touching the file.
+- **It can learn the tool on its own.** `moon docs` is the whole reference, in short topics. Every command accepts `--json`.
+- **It can repeat itself.** The same file gives the same film, and any instant can be reached directly.
+
+### How to ask
+
+With [Claude Code](https://claude.com/claude-code), open this folder: it finds the [`moonview` skill](.claude/skills/moonview/SKILL.md) by itself. With any other agent that can run commands, tell it to start from `moon docs craft` and `moon docs scene`. Then say what you have in mind:
+
+> *I keep thinking that a crowd is a fluid. Show me where it starts to flow.*
+
+> *Take this photo, find the eye, and turn the iris into an orbit.*
+
+> *Two notes that almost agree. I want to see the disagreement.*
+
+Keep the studio open while it works: every time the model saves the file, your picture changes.
+
+## Install
+
+You need:
+
+- **Node 24 or newer** (`node --version`). On a Mac: `brew install node`.
+- **A GPU.** Developed and tested on macOS with Apple Silicon; Windows and Linux have not been tested.
+- **For the studio, a browser with WebGPU**: a recent Chrome or Edge.
+
+ffmpeg comes with the dependencies.
 
 ```sh
 git clone https://github.com/GrandeVx/moonview
@@ -24,199 +80,227 @@ npm install
 ./bin/moon.mjs install
 ```
 
-L'ultimo comando fa due cose, una volta sola: rende disponibile `moon` da qualsiasi cartella e crea `~/MoonView`, dove staranno i tuoi progetti, già con le demo dentro. Controlla che sia tutto a posto e parti:
+The last command makes `moon` available from any folder and creates `~/MoonView`, where your projects will live, with the demos already inside. Then:
 
 ```sh
-moon doctor
-moon
+moon doctor    # is everything in place?
+moon           # open the studio
 ```
 
-**Aggiornare**: `git pull && npm install` nella cartella del programma. I tuoi progetti non vengono toccati.
-**Spostare il programma**: dopo averlo spostato, rilancia `./bin/moon.mjs install`.
-**Disinstallare**: `moon uninstall` toglie il comando e lascia `~/MoonView`.
+<details>
+<summary>Updating, moving, uninstalling, and when something goes wrong</summary>
 
-| se succede | allora |
+- **Update**: `git pull && npm install` in the program's folder. Your projects are not touched.
+- **Move the program**: move the folder, then run `./bin/moon.mjs install` again.
+- **Uninstall**: `moon uninstall` removes the command and leaves `~/MoonView`.
+
+| If you see | Then |
 |---|---|
-| `command not found: moon` | apri un terminale nuovo; se non basta, `install` stampa la riga da aggiungere a `~/.zshrc` |
-| `moon needs Node 24 or newer` | aggiorna Node |
-| lo studio dice che manca WebGPU | apri lo stesso indirizzo in Chrome |
-| un render rallenta o si ferma | macOS toglie la GPU ai lavori lunghi: riprende da solo; se insiste, `--quality 0.5` |
+| `command not found: moon` | open a new terminal; if that is not enough, `install` prints the line to add to `~/.zshrc` |
+| `moon needs Node 24 or newer` | update Node |
+| the studio says WebGPU is missing | open the same address in Chrome |
+| a render slows down or stops | macOS takes the GPU away from long jobs; it resumes on its own. If it keeps happening, use `--quality 0.5` |
 
-## Il primo film
+</details>
 
-```sh
-moon new nodo            # crea ~/MoonView/scenes/nodo.js
-moon edit nodo           # lo apre nel tuo editor
-```
+## Your first film
 
-Sostituisci il contenuto con questo:
+A thought: *two whole numbers can tie a knot. What happens between one number and the next?*
+
+Wind a line twice around a ring while it turns *q* times around the tube. When *q* is odd the ends meet and the knot is tied. In between, it comes undone.
+
+![q = 3, a trefoil; q = 4.49, undone; q = 5; q = 7](assets/readme/knot.jpg)
+
+`moon new knot` creates `~/MoonView/scenes/knot.js`. Put this in it:
 
 ```js
-// un nodo di luce che diventa una sfera; la camera sussulta a ogni colpo
-import { scene, points, forms, morph, key, bloom } from 'moonview'
+// two whole numbers tie a knot; between one number and the next, it comes undone
+import { scene, points, form, key, bloom, TAU } from 'moonview'
+
+// the mathematics: a point of light for every v from 0 to 1, millions of them in each frame
+const knot = form(`
+  let a = 2.*TAU*v;                       // twice around the ring
+  let b = P.q*a/2. + 1.1*h.x;             // q times around the tube, every thread a little later
+  let r = .62 + .27*cos(b);
+  pos = vec3f(r*cos(a), r*sin(a), .27*sin(b));
+`, { strands: 180 })
 
 export default scene({
-  duration: 8,
-  params: {
-    k: key([0, 0], [3, 1, 'inOutCubic'], [5, 1], [8, 0, 'inOutCubic']),
-    colpo: f => f.hit('kick', .3),
-  },
-  camera: { yaw: f => f.t * .3, pitch: .25, dist: f => 3 - .15 * f.P.colpo },
-  layers: [
-    points(morph([forms.trefoil(), forms.sphere()], { k: 'P.k', mode: 'flow' }), { n: 3e6 }),
-  ],
+  duration: 9,
+  // q in time: it rests on 3, 5 and 7, and crosses everything in between
+  params: { q: key([1, 3], [2.5, 5, 'inOutCubic'], [4, 5], [5.5, 7, 'inOutCubic'], [7, 7], [8.5, 3, 'inOutCubic']) },
+  camera: { yaw: f => .5 * Math.sin(f.t * TAU / 9), pitch: .35, dist: f => 3.1 - .2 * f.hit('kick', .4) },
+  layers: [points(knot, { n: 6e6, gain: .35 })],
   post: [bloom()],
-  audio: a => { for (let t = 0; t < 8; t++) a.kick(t) },
-  hud: (h, f) => h.minimal({ title: 'nodo -> sfera', sub: `k = ${f.P.k.toFixed(2)}` }),
+  // the same numbers, heard: two tones in the ratio 2 : q
+  audio: a => {
+    for (const [t, q] of [[0, 3], [2.5, 5], [5.5, 7]]) {
+      a.kick(t, .8)
+      a.chord({ at: t, dur: 2.6, base: 55, ratios: [2, q], amps: [.3, .2], signs: [1, -1] })
+    }
+  },
+  // the same numbers, read: the formula, with the value of this frame
+  hud: (h, f) => {
+    h.math(String.raw`r = R + \rho\cos\frac{q\,\theta}{2}`, 90, h.H * .77, { size: 52 })
+    h.math(String.raw`q = \live{${f.P.q.toFixed(2)}}`, 90, h.H * .84, { size: 52 })
+  },
 })
 ```
 
-Poi guardalo e portalo fuori:
+Look at it, question it, take it out:
 
 ```sh
-moon ui nodo                         # dal vivo: ogni salvataggio aggiorna l'immagine
-moon still nodo --set k=0.5          # un fotogramma, provando un valore senza toccare il file
-moon render nodo -f 9:16,1:1         # due video, verticale e quadrato
-moon open nodo                       # lo riproduce
+moon ui knot                       # live: every save updates the picture
+moon still knot --set q=4          # what does an even number do? (it ties nothing)
+moon render knot -f 9:16,16:9      # two videos, vertical and wide
+moon open knot                     # play it
 ```
 
-Da qui: `moon docs scene` spiega ogni campo, `moon docs forms` elenca le forme, `moon docs craft` come si arriva a qualcosa di bello.
+From here: `moon docs scene` explains every field, `moon docs forms` lists the ready-made shapes, `moon docs craft` is about getting from correct to beautiful.
 
-**Con la tua musica**: metti il brano in `~/MoonView/sounds` e prova `moon render reactor --audio brano.mp3 --duration 30`. In una scena tua: `audio: { file: 'brano.mp3' }`, poi `f.feat('low')` e `f.hit('kick')` muovono quello che vuoi.
+## What it can do
 
-## Foto, video e scansioni 3D
+| | |
+|---|---|
+| **Shapes** | knots, attractors, orbitals, fractals, trees, lace, or any formula of your own; each one can turn into any other |
+| **Worlds** | fluids, particles, slime mould, black holes, the real equation of a diffusion model |
+| **Light** | millions of points per frame, motion blur, depth of field, bloom, wet floors |
+| **Sound** | written from the same numbers as the picture, or taken from your music: `moon render reactor --audio track.mp3` |
+| **Writing** | formulas with live values, plots, the scene's own code, instruments and labels tied to what they measure |
+| **Styles** | CRT, one-bit dithering, datamoshing, Japanese woodblock gradients (*fukibokashi*), ASCII, palettes |
+| **Output** | 9:16, 16:9, 1:1, 4:5 or any size; mp4, mov, gif; 4K, 60 frames per second |
 
-![Persone e marmi, allineati sugli occhi](assets/readme/marble.jpg)
+### The world as material
+
+The starting point can also be a photograph, a video or a 3D scan. MoonView looks at it and finds what can be measured: faces and eyes, depth, the subject, moving points, whole figures. It all happens on your computer.
+
+![A man is recognised and measured, turns to light, and opens onto Friedrich's Wanderer drawn by CRT lines](assets/readme/figure.jpg)
+
+Here a man is recognised in a video and the deepest point of his figure is found. He becomes a lamp that lights the hill, then a door: inside is Friedrich's *Wanderer* (1818), drawn by the lines of a cathode-ray tube.
 
 ```sh
-moon media add foto.jpg          # la copia in ~/MoonView/media
-moon look foto.jpg               # trova occhi, profondità, soggetto; in un video anche i punti che si muovono
-moon look clip.mp4 --figure      # ritaglia le persone, fotogramma per fotogramma
-moon new ritratto --picture foto.jpg
+moon media add photo.jpg               # copies it into ~/MoonView/media
+moon look photo.jpg                    # eyes, depth, subject; in a video, also the points that move
+moon look clip.mp4 --figure            # cuts the people out, frame by frame
+moon new portrait --picture photo.jpg
 ```
 
-`moon look` lavora tutto su questo computer; la prima volta scarica i modelli (circa 170 MB, liberi; altri 84 per `--figure`). Stampa un'immagine con quello che ha trovato: se gli occhi non sono precisi, `--eyes x,y,x,y` li mette a mano. Da lì in poi una scena può:
+`moon look` prints a picture of what it found. Look at it: if the eyes are off, set them by hand with `--eyes x,y,x,y`. The first time it downloads its models (about 170 MB, plus 84 for `--figure`). A scene can then:
 
-- **allineare** due volti sugli occhi e passare dall'uno all'altro: tendina ferma a metà, iride in iride, dissolvenze scritte in WGSL
-- lavorare in **bianco e nero** come con un filtro davanti all'obiettivo, e dare a una foto **i toni di un'altra** (`like`)
-- fare di una foto **punti di luce** che prendono rilievo, ruotano, diventano un altro volto o una statua in 3D
-- **seguire** volti e punti in un video, con linee, etichette e finestre ingrandite
-- accendere una **figura riconosciuta**: illumina quello che ha intorno e si apre su un'altra scena (`flashlight`)
-- ridisegnare tutto come un **CRT**, con le linee che si alzano e si gonfiano dove c'è luce (`phosphor`), o con **datamoshing**, **1 bit** e **fukibokashi**, le sfumature delle stampe giapponesi
-- trovare e numerare le **macchie** di un video (`blobs`), e scrivere **formule** con i valori dal vivo (`h.math`)
-- ricolorare con le **palette**: `blueprint` `thermal` `spectral` `marble` e altre, o la tua
+- **align** two faces on their eyes and pass from one to the other, iris into iris
+- turn a photograph into **points of light** that take on depth, rotate, and become another face or a statue
+- **follow** faces, points and blobs, with lines, labels and magnified insets
+- **light up a figure**, so that it illuminates what is around it or opens onto another scene
+- work in **black and white** as if with a filter on the lens, or borrow the tones of another picture
 
-`moon docs media` spiega tutto. Le immagini delle demo sono libere: autori e licenze in [`media/CREDITS.md`](media/CREDITS.md). Le fotografie del David sono di Jörg Bittner Unna, CC BY 3.0.
+![People and marble, aligned on the eyes](assets/readme/marble.jpg)
 
-## Lo studio
+`moon docs media` has the details.
 
-`moon` lo apre sull'elenco dei progetti: scrivi per cercare, clic o invio per aprire. Sotto ogni progetto ci sono duplica, rinomina e cestina; se hai già renderizzato un film, passandoci sopra parte.
+## The studio
 
-![Un progetto aperto](assets/readme/studio.jpg)
+The studio is a window on the same files, for when you want to put your hands on them. `moon` opens it on all your projects: type to search, click to open, hover to play what has been rendered.
 
-Trascina una foto, un video o una scansione sulla finestra: finisce in `media/` e nella scena.
+![The list of projects](assets/readme/projects.jpg)
 
-Dentro un progetto: il codice a sinistra, l'immagine a destra, sotto il tempo con suono, eventi e parametri.
+Inside a project there is the code on the left, the picture on the right and time below, with the sound, its events and every parameter as a curve. Drop a photo, a video or a scan on the window and it lands in the scene.
 
-| tasto | | tasto | |
+![An open project](assets/readme/studio.jpg)
+
+<details>
+<summary>Keys</summary>
+
+| Key | | Key | |
 |---|---|---|---|
-| `spazio` | play / pausa | `g` | tutti i progetti |
-| `←` `→` | un fotogramma, con `shift` un secondo | `d` | progetti e film accanto al codice |
-| `i` `o` `x` | inizio, fine, togli intervallo | `f` `e` | solo immagine, solo editor |
+| `space` | play / pause | `g` | all projects |
+| `←` `→` | one frame, with `shift` one second | `d` | projects and films beside the code |
+| `i` `o` `x` | in, out, clear the range | `f` `e` | picture only, editor only |
 | `1` … `4` | 9:16, 16:9, 1:1, 4:5 | `r` | render |
-| `cmd invio` | salva ed esegui | `l` `m` `p` | loop, audio, parametri |
-| `alt ↑` `↓` | cambia il numero sotto il cursore | `?` o `cmd k` | tutti i comandi |
+| `cmd enter` | save and run | `l` `m` `p` | loop, sound, parameters |
+| `alt ↑` `↓` | change the number under the cursor | `?` or `cmd k` | every command |
 
-### Montare un film da più scene
+</details>
 
-`new film`, nell'elenco dei progetti, chiede la scena d'apertura; le altre si aggiungono con `a`. I tagli stanno sopra la linea del tempo:
+### Longer films
 
-![Il montaggio di inside](assets/readme/montage.jpg)
+A film can be cut from several scenes. In the studio the shots sit above the timeline: drag one to move it, its edges to trim it, the diagonal to lengthen a transition; `c` splits, `delete` removes, `cmd z` undoes.
 
-- trascina un'inquadratura per spostarla, i suoi bordi per accorciarla, la diagonale per allungare la transizione
-- `c` la divide al cursore, `canc` la toglie, `cmd z` torna indietro
-- la riga sotto parla dell'inquadratura al cursore: durata, da che secondo della scena parte, come arriva
+![Cutting the film "inside"](assets/readme/montage.jpg)
 
-Ogni gesto riscrive il file del film, e da terminale si fa lo stesso:
+Every gesture rewrites the film's own file, and the terminal does the same:
 
 ```sh
-moon new viaggio --shots iris,plankton,rain --trans light:.8 --dur 5
-moon cut viaggio                             # le inquadrature, numerate
-moon cut viaggio set 2 --from 12 --trans iris:1
-moon cut viaggio move 3 1
+moon new journey --shots iris,plankton,rain --trans light:.8 --dur 5
+moon cut journey                             # its shots, numbered
+moon cut journey set 2 --from 12 --trans iris:1
+moon cut journey move 3 1
 ```
 
-`moon ui -d` lo lascia in sottofondo, `moon stop` lo chiude, `moon show iris -t 4` porta la finestra aperta su quel momento.
-
-## I comandi
+## Commands
 
 | | |
 |---|---|
-| `moon list` · `new` · `cp` · `mv` · `rm` · `edit` | gestire i progetti; `rm` sposta nel Cestino |
-| `moon info` · `still` · `sheet` · `strip` · `check` · `listen` | guardare: dati, un fotogramma, tutto il film in un foglio, il movimento, gli errori, il suono |
-| `moon media` · `look` | le foto e i video, e cosa si vede dentro |
-| `moon posters` | un'immagine di ogni progetto, tutte in un foglio |
-| `moon render phasor iris -f 9:16,16:9` | esportare, anche più film e formati insieme; `--ext mov` o `gif`, `--scale 2` per il 4K, `--fps 60`, `-q 4` per la qualità massima |
-| `moon new film --shots a,b,c` · `cut` | montare un film da più scene |
-| `moon films` · `open` | cosa è stato renderizzato, riprodurlo |
-| `moon pack` | più film in una cartella e uno zip da guardare e giudicare, anche senza MoonView |
-| `moon status` · `stop` · `doctor` | cosa gira, chiudere lo studio, controllare l'installazione |
-| `moon config mbps 12` | preferenze: `port` `quality` `fps` `crf` `mbps` `cache` |
-| `moon cache` | i calcoli lunghi già fatti: `denoise` è lento solo la prima volta |
-| `moon docs [argomento]` · `help` | la documentazione, l'elenco completo |
+| `moon list` · `new` · `cp` · `mv` · `rm` · `edit` | manage projects; `rm` moves to the Trash |
+| `moon still` · `sheet` · `strip` | look: one frame, the whole film on a sheet, the motion |
+| `moon check` · `listen` · `info` | errors and exposure, the sound in text, the facts |
+| `moon media` · `look` | photos, videos and scans, and what is in them |
+| `moon render phasor iris -f 9:16,16:9` | export, several films and formats at once; `--ext mov` or `gif`, `--scale 2` for 4K, `--fps 60`, `-q 4` for the finest quality |
+| `moon new film --shots a,b,c` · `cut` | cut a film from several scenes |
+| `moon films` · `open` · `posters` | what has been rendered, play it, a picture of every project |
+| `moon pack` | films in a folder and a zip, to watch and judge anywhere, without MoonView |
+| `moon ui` · `show` · `status` · `stop` | open the studio, drive it from the terminal, see what is running, close it |
+| `moon config` · `cache` · `doctor` | preferences, saved computations, a check of the installation |
+| `moon docs [topic]` · `help` | the reference, the full list |
 
-I dati stanno in `~/MoonView`, separati dal programma: `scenes/` un file per film, `sounds/` la musica, `media/` foto video e scansioni, `out/` film e fotogrammi, `moon.json` le preferenze. Per averne un'altra: `moon init cartella`, poi `--home cartella` o `MOON_HOME`.
+Your work lives in `~/MoonView`, apart from the program: `scenes/` one file per film, `sounds/`, `media/`, `out/` for films and frames, `moon.json` for preferences. To have another one: `moon init folder`, then `--home folder` or `MOON_HOME`.
 
-## I progetti demo
+## Demo projects
 
-Sono in [`scenes/`](scenes) come codice, senza i video: `install` li copia in `~/MoonView`, dove puoi aprirli, modificarli e renderizzarli. Per riavere una demo originale: `moon new iris-2 --template iris`.
+They are in [`scenes/`](scenes) as code, without the videos: `install` copies them into `~/MoonView`, to open, change and render. To get a clean copy back: `moon new iris-2 --template iris`.
 
-| scena | idea |
+| Scene | Idea |
 |---|---|
-| `phasor` | rapporti di frequenza che diventano solidi, visti di lato, di fronte, piegati in anello e nodo |
-| `solid` | la stessa idea, inchiostro su bianco: la traccia intera come colonna |
-| `iris` | polvere → pennellata → occhio → buco nero (geodetiche di Schwarzschild) → stella |
-| `rain` | pioggia, pavimento bagnato, una forma che muta a ogni colpo, una figura |
-| `swarm` | 64 teste che tessono una sfera, con il codice agganciato all'immagine |
-| `lace` | un pizzo che passa da curvatura 0 a −1 |
-| `orbit-ascii` | una mano, una luna, anelli: 3D solido reso in ASCII, in loop |
-| `one-light` | una lampada attraversa dieci equazioni |
-| `denoise` | la vera ODE della diffusione: rumore → forma → rumore |
-| `plankton` | tuffo in un universo microscopico che contiene una galassia |
-| `inside` | un film di 43 secondi montato con le altre: un occhio si apre, si cade nella pupilla, in fondo c'è di nuovo l'occhio |
-| `marble` | l'occhio del David diventa un occhio vero; sei persone accanto al marmo che gli somiglia; la luce passa da uno all'altro e si fa statua |
-| `herd` | un video letto tre volte: punti seguiti, ingranditi, sollevati in rilievo; ogni punto trovato è una nota |
-| `reactor` | audio-reattivo: `moon render reactor --audio brano.mp3` |
+| `phasor` | frequency ratios become solids, seen from the side, head-on, bent into a ring and a knot |
+| `solid` | the same idea in ink on white: a whole piece of music standing up as a column |
+| `iris` | dust → brush stroke → eye → black hole (Schwarzschild geodesics) → star |
+| `rain` | night rain, a wet floor, a shape that changes at every hit, a figure |
+| `swarm` | sixty-four heads weave a sphere nobody drew, with the code tied to the picture |
+| `lace` | a doily whose space goes from curvature 0 to −1, and ruffles |
+| `orbit-ascii` | a hand, a moon, rings: solid 3D drawn in ASCII, in a loop |
+| `one-light` | one lamp crosses ten equations |
+| `denoise` | the real probability-flow equation of a diffusion model: noise → form → noise |
+| `plankton` | a dive into a microscopic universe that holds a galaxy |
+| `marble` | the eye of the David becomes a living eye; six people beside the marble that resembles them; the light passes between them and becomes a statue |
+| `herd` | one video read three ways: points followed, magnified, raised into relief; every point found is a note |
+| `inside` | 43 seconds cut from the others: an eye opens, we fall through the pupil, and at the bottom there is the eye again |
+| `reactor` | give it your music: `moon render reactor --audio track.mp3` |
 
-## Per un modello
-
-La skill è in [`.claude/skills/moonview`](.claude/skills/moonview/SKILL.md). Il ciclo di lavoro:
-
-```sh
-moon docs craft && moon docs scene    # l'API, per argomenti
-moon new nome                         # stampa il percorso del file da scrivere
-moon check nome                       # errori sulla riga giusta, esposizione
-moon sheet nome                       # il film in un foglio da guardare
-moon strip nome -t 2                  # fotogrammi consecutivi: il movimento
-moon listen nome -t 2                 # il suono in testo: livelli, tempo, eventi, figura
-moon render nome
-```
-Ogni comando accetta `--json`. Con lo studio aperto, ogni file salvato aggiorna l'immagine dal vivo.
-
-## Come funziona
+## How it works
 
 | | |
 |---|---|
-| **Forma** | una funzione `campione → punto`, scritta in WGSL. Le forme si compongono: `morph`, `warp`, `repeat`, `trail`, `diffusion` restituiscono forme |
-| **Luce** | ogni campione deposita energia in un buffer HDR. Milioni per fotogramma, con motion blur e profondità di campo esatti |
-| **Parametri** | un segnale `f => valore` in `params` diventa `P.nome` in ogni shader e `f.P.nome` in JS |
-| **Suono** | `z = L + iR`: lo stesso numero complesso si ascolta e si disegna. Si sintetizza una partitura o si analizza un file |
-| **Tempo** | ogni istante è riproducibile al bit e raggiungibile direttamente |
+| **Form** | a function from a sample to a point in space, written in WGSL. Forms compose: `morph`, `warp`, `repeat`, `trail` and `diffusion` return forms |
+| **Light** | every sample leaves a little energy in a high-range image: a line is bright because many samples landed there |
+| **Parameters** | a signal `f => value` in `params` is `P.name` in every shader and `f.P.name` in JavaScript: one number for shape, sound and text |
+| **Sound** | $`z = L + iR`$: left and right make one complex number, so the same signal can be heard and drawn |
+| **Time** | every instant can be reproduced and reached directly |
 
-## Struttura
+One WebGPU engine runs in two places: in Node for the terminal, in the browser for the studio. There is no build step.
 
-`src/core` motore (nessuna dipendenza da Node o browser) · `src/node` comando, export, server · `src/ui` studio · `scenes` demo · [`docs/api`](docs/api) riferimento · [`docs/INTERNALS.md`](docs/INTERNALS.md) per estendere il motore · `docs/banner.js` l'immagine in cima, fatta con MoonView · `test`
+```
+src/core    the engine; depends on neither Node nor the browser
+src/node    the moon command, video export, the studio's server
+src/ui      the studio
+scenes      the demos
+docs/api    the reference, the same as moon docs
+test        npm test · npm run check
+```
 
-`npm run check` · `npm test`
+To extend the engine, start from [`docs/INTERNALS.md`](docs/INTERNALS.md). The picture at the top of this page is a scene too: [`docs/banner.js`](docs/banner.js).
 
-Il carattere è Inconsolata, con licenza [SIL Open Font](assets/fonts/LICENSE). `moon look` usa YuNet (MIT), Depth Anything V2 Small (Apache 2.0) e BiRefNet lite (MIT).
+## Credits
+
+- **Pictures in the demos**: free to use, authors and licences in [`media/CREDITS.md`](media/CREDITS.md). The photographs of the David are by Jörg Bittner Unna, CC BY 3.0.
+- **Pictures on this page**: the works of Hokusai, Michelangelo, Klimt and Friedrich are in the public domain; the man on the hill is from a [video on Pexels](https://www.pexels.com/video/17968521/).
+- **Models used by `moon look`**: YuNet (MIT), Depth Anything V2 Small (Apache 2.0), BiRefNet lite (MIT), ORMBG (Apache 2.0).
+- **Type**: Inconsolata ([SIL Open Font License](assets/fonts/LICENSE)) and the formula fonts of KaTeX ([MIT](assets/fonts/LICENSE-math)).
